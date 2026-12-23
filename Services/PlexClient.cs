@@ -1,0 +1,507 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using PlxFlow.Models;
+using Windows.ApplicationModel.Core;
+using Windows.Data.Json;
+using Windows.Storage;
+using Windows.UI.Core;
+using Windows.Web;
+using Windows.Web.Http;
+using Windows.Web.Http.Filters;
+
+namespace PlxFlow.Services
+{
+    /// <summary>
+    /// Talks to plex.tv (sign-in, finding the server) and to the user's Plex Media Server
+    /// (music library), and hands tracks to <see cref="PlexPlayer"/>.
+    /// </summary>
+    public sealed class PlexClient
+    {
+        public static PlexClient Instance { get; } = new PlexClient();
+
+        private const string PlexTv = "https://plex.tv/api/v2";
+        private const int ImageSize = 480;
+
+        private readonly HttpClient _http;
+        private readonly ApplicationDataContainer _settings = ApplicationData.Current.LocalSettings;
+        private readonly string _clientId;
+        private string _userToken;
+        private string _serverToken;
+        private string _serverId;
+        private string _baseUrl;
+        private string _musicSection;
+
+        public event Action<bool, string> ConnectionStateChanged;
+        public event Action<Player> PlayerUpdated;
+
+        public bool IsConnected { get; private set; }
+        public string LastError { get; private set; } = "";
+        public string ServerName { get; private set; } = "";
+        public bool IsLoggedIn => !string.IsNullOrEmpty(_serverToken);
+        public Player ActivePlayer => PlexPlayer.Instance.Snapshot();
+        public string ServerUrl => _baseUrl ?? "";
+
+        private PlexClient()
+        {
+            var filter = new HttpBaseProtocolFilter { AllowUI = false };
+            filter.CacheControl.WriteBehavior = HttpCacheWriteBehavior.NoCache;
+            _http = new HttpClient(filter);
+
+            _clientId = Setting("client_id");
+            if (_clientId.Length == 0) _settings.Values["client_id"] = _clientId = Guid.NewGuid().ToString();
+            _userToken = Setting("user_token");
+            _serverToken = Setting("server_token");
+            _serverId = Setting("server_id");
+            _baseUrl = Setting("server_url");
+            ServerName = Setting("server_name");
+
+            PlexPlayer.Instance.StateChanged += () =>
+                _ = DispatchUiAsync(() => PlayerUpdated?.Invoke(PlexPlayer.Instance.Snapshot()));
+        }
+
+        private string Setting(string key) => _settings.Values[key] as string ?? "";
+
+        public static async Task DispatchUiAsync(Action action)
+        {
+            var dispatcher = CoreApplication.MainView.CoreWindow.Dispatcher;
+            if (dispatcher.HasThreadAccess) action();
+            else await dispatcher.RunAsync(CoreDispatcherPriority.Normal, () => action());
+        }
+
+        // ---------------------------------------------------------------- HTTP
+
+        private sealed class Reply
+        {
+            public int Status;
+            public string Body = "";
+            public string Error;
+            public bool Ok => Error == null && Status >= 200 && Status < 300;
+        }
+
+        private async Task<Reply> SendAsync(HttpMethod method, string url, string token, int timeoutSeconds = 20)
+        {
+            var reply = new Reply();
+            try
+            {
+                var request = new HttpRequestMessage(method, new Uri(url));
+                request.Headers.Append("Accept", "application/json");
+                request.Headers.Append("X-Plex-Product", "PlxFlow");
+                request.Headers.Append("X-Plex-Version", "0.1");
+                request.Headers.Append("X-Plex-Platform", "Windows");
+                request.Headers.Append("X-Plex-Device", "Windows phone");
+                request.Headers.Append("X-Plex-Device-Name", "PlxFlow");
+                request.Headers.Append("X-Plex-Client-Identifier", _clientId);
+                if (!string.IsNullOrEmpty(token)) request.Headers.Append("X-Plex-Token", token);
+
+                using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds)))
+                using (var response = await _http.SendRequestAsync(request).AsTask(cts.Token))
+                {
+                    reply.Status = (int)response.StatusCode;
+                    reply.Body = await response.Content.ReadAsStringAsync().AsTask(cts.Token);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                reply.Error = "timed out";
+            }
+            catch (Exception ex)
+            {
+                reply.Error = WebError.GetStatus(ex.HResult).ToString();
+            }
+            return reply;
+        }
+
+        /// <summary>GET on the media server; returns the MediaContainer object or null.</summary>
+        private async Task<JsonObject> GetAsync(string path)
+        {
+            if (string.IsNullOrEmpty(_baseUrl)) return null;
+            var reply = await SendAsync(HttpMethod.Get, _baseUrl + path, _serverToken);
+            SetConnected(reply.Error == null, reply.Error ?? "");
+            if (!reply.Ok || !JsonObject.TryParse(reply.Body, out var root) || !root.ContainsKey("MediaContainer")) return null;
+            return root.GetNamedObject("MediaContainer");
+        }
+
+        /// <summary>A library listing: from the server, or from the tracks kept on the phone when it cannot be reached.</summary>
+        private async Task<JsonObject> LibraryAsync(string path)
+        {
+            if (IsConnected)
+            {
+                var box = await GetAsync(path);
+                if (box != null || IsConnected) return box;
+            }
+            return DownloadStore.Instance.Offline(path);
+        }
+
+        private void SetConnected(bool connected, string error)
+        {
+            if (connected == IsConnected && error == LastError) return;
+            IsConnected = connected;
+            LastError = error;
+            _ = DispatchUiAsync(() =>
+            {
+                ConnectionStateChanged?.Invoke(connected, error);
+                if (connected) DownloadStore.Instance.Resume();
+            });
+        }
+
+        // ------------------------------------------------------------- Sign-in
+
+        public sealed class LinkPin
+        {
+            public string Id = "";
+            public string Code = "";
+        }
+
+        /// <summary>Asks plex.tv for a short code the user types in at plex.tv/link. Null when plex.tv is unreachable.</summary>
+        public async Task<LinkPin> CreatePinAsync()
+        {
+            var reply = await SendAsync(HttpMethod.Post, PlexTv + "/pins?strong=false", null);
+            LastError = reply.Error ?? (reply.Ok ? "" : $"plex.tv answered {reply.Status}");
+            if (!reply.Ok || !JsonObject.TryParse(reply.Body, out var pin)) return null;
+            return new LinkPin { Id = Json.Str(pin, "id"), Code = Json.Str(pin, "code") };
+        }
+
+        /// <summary>True once the code has been entered; the account token is then stored.</summary>
+        public async Task<bool> CheckPinAsync(LinkPin pin)
+        {
+            var reply = await SendAsync(HttpMethod.Get, PlexTv + "/pins/" + pin.Id, null);
+            if (!reply.Ok || !JsonObject.TryParse(reply.Body, out var json)) return false;
+            string token = Json.Str(json, "authToken");
+            if (token.Length == 0) return false;
+            _settings.Values["user_token"] = _userToken = token;
+            return true;
+        }
+
+        /// <summary>Finds the account's media server and the best address to reach it from here.</summary>
+        public async Task<AuthResult> ConnectAsync()
+        {
+            if (string.IsNullOrEmpty(_userToken)) return Fail("Not signed in");
+
+            var reply = await SendAsync(HttpMethod.Get, PlexTv + "/resources?includeHttps=1&includeRelay=1", _userToken);
+            if (reply.Status == 401)
+            {
+                Logout();
+                return Fail("The Plex sign-in has expired");
+            }
+            if (!reply.Ok || !JsonArray.TryParse(reply.Body, out var resources))
+                return Fail(reply.Error != null ? "Could not reach plex.tv" : $"plex.tv answered {reply.Status}");
+
+            var servers = resources.Where(v => v.ValueType == JsonValueType.Object).Select(v => v.GetObject())
+                .Where(s => Json.Str(s, "provides").Contains("server"))
+                // The server used last time first, then the user's own before shared ones.
+                .OrderByDescending(s => Json.Str(s, "clientIdentifier") == _serverId)
+                .ThenByDescending(s => Json.Str(s, "owned") == "true")
+                .ToList();
+            if (servers.Count == 0) return Fail("No Plex Media Server on this account");
+
+            foreach (var server in servers)
+            {
+                string token = Json.Str(server, "accessToken");
+                string url = await FirstReachableAsync(Json.Objects(server, "connections"), token);
+                if (url == null) continue;
+
+                _settings.Values["server_url"] = _baseUrl = url;
+                _settings.Values["server_token"] = _serverToken = token;
+                _settings.Values["server_id"] = _serverId = Json.Str(server, "clientIdentifier");
+                _settings.Values["server_name"] = ServerName = Json.Str(server, "name");
+                _musicSection = null;
+                SetConnected(true, "");
+                return new AuthResult { Success = true };
+            }
+            return Fail($"Could not reach {Json.Str(servers[0], "name")}");
+        }
+
+        private AuthResult Fail(string error)
+        {
+            SetConnected(false, error);
+            return new AuthResult { Error = error };
+        }
+
+        /// <summary>Probes every advertised address at once and returns the most direct one that answers.</summary>
+        private async Task<string> FirstReachableAsync(IEnumerable<JsonObject> connections, string token)
+        {
+            var candidates = connections
+                .Select(c => new
+                {
+                    Uri = Json.Str(c, "uri"),
+                    Rank = Json.Str(c, "relay") == "true" ? 2 : Json.Str(c, "local") == "true" ? 0 : 1
+                })
+                .Where(c => c.Uri.Length > 0)
+                .ToList();
+            var probes = candidates.Select(c => SendAsync(HttpMethod.Get, c.Uri + "/identity", token, 8)).ToList();
+            var replies = await Task.WhenAll(probes);
+            return candidates.Where((c, i) => replies[i].Ok).OrderBy(c => c.Rank).Select(c => c.Uri).FirstOrDefault();
+        }
+
+        /// <summary>Reconnects at startup or after resume: the saved address first, a fresh lookup if the network changed.</summary>
+        public async Task<AuthResult> ConnectWithSavedSessionAsync()
+        {
+            if (!string.IsNullOrEmpty(_baseUrl) && !string.IsNullOrEmpty(_serverToken))
+            {
+                var reply = await SendAsync(HttpMethod.Get, _baseUrl + "/identity", _serverToken, 6);
+                if (reply.Ok)
+                {
+                    SetConnected(true, "");
+                    return new AuthResult { Success = true };
+                }
+            }
+            return await ConnectAsync();
+        }
+
+        public void Logout()
+        {
+            PlexPlayer.Instance.Clear();
+            foreach (var key in new[] { "user_token", "server_token", "server_url", "server_id", "server_name" })
+                _settings.Values.Remove(key);
+            _userToken = _serverToken = _baseUrl = _serverId = "";
+            ServerName = "";
+            _musicSection = null;
+            _ = DownloadStore.Instance.RemoveAllAsync();
+            SetConnected(false, "");
+        }
+
+        // ------------------------------------------------------------- Library
+
+        private async Task<string> MusicSectionAsync()
+        {
+            if (_musicSection != null) return _musicSection;
+            var box = await GetAsync("/library/sections");
+            var music = Json.Objects(box, "Directory").FirstOrDefault(d => Json.Str(d, "type") == "artist");
+            return _musicSection = music != null ? Json.Str(music, "key") : null;
+        }
+
+        /// <param name="type">Plex metadata type: 8 artist, 9 album, 10 track.</param>
+        private async Task<List<MediaListItem>> FetchSectionAsync(int type, string search, int limit)
+        {
+            string section = IsConnected ? await MusicSectionAsync() : null;
+            if (section == null)
+            {
+                if (IsConnected) return new List<MediaListItem>();
+                section = "offline";
+            }
+            string path = $"/library/sections/{section}/all?type={type}&sort=titleSort" +
+                          $"&X-Plex-Container-Start=0&X-Plex-Container-Size={limit}";
+            if (!string.IsNullOrWhiteSpace(search)) path += "&title=" + Uri.EscapeDataString(search.Trim());
+            return ToItems(await LibraryAsync(path), null);
+        }
+
+        public Task<List<MediaListItem>> FetchAlbumsAsync(string search = null, int limit = 500) => FetchSectionAsync(9, search, limit);
+        public Task<List<MediaListItem>> FetchArtistsAsync(string search = null, int limit = 500) => FetchSectionAsync(8, search, limit);
+        public Task<List<MediaListItem>> FetchTracksAsync(string search = null, int limit = 500) => FetchSectionAsync(10, search, limit);
+
+        public async Task<List<MediaListItem>> FetchPlaylistsAsync(string search = null)
+        {
+            string path = "/playlists?playlistType=audio";
+            if (!string.IsNullOrWhiteSpace(search)) path += "&title=" + Uri.EscapeDataString(search.Trim());
+            return ToItems(await LibraryAsync(path), null);
+        }
+
+        public async Task<List<MediaListItem>> FetchAlbumTracksAsync(string albumId)
+        {
+            string path = $"/library/metadata/{albumId}/children";
+            return ToItems(await LibraryAsync(path), path);
+        }
+
+        public async Task<List<MediaListItem>> FetchPlaylistTracksAsync(string playlistId)
+        {
+            string path = $"/playlists/{playlistId}/items";
+            return ToItems(await LibraryAsync(path), path);
+        }
+
+        public async Task<List<MediaListItem>> FetchArtistAlbumsAsync(string artistId)
+        {
+            return ToItems(await LibraryAsync($"/library/metadata/{artistId}/children"), null);
+        }
+
+        /// <param name="containerPath">
+        /// For track lists that belong to an album or playlist: tapping a track then plays the whole
+        /// list from that track on.
+        /// </param>
+        private List<MediaListItem> ToItems(JsonObject box, string containerPath)
+        {
+            var items = new List<MediaListItem>();
+            foreach (var meta in Json.Objects(box, "Metadata"))
+            {
+                string id = Json.Str(meta, "ratingKey");
+                var item = new MediaListItem
+                {
+                    Id = id,
+                    Kind = Json.Str(meta, "type"),
+                    Title = Json.Str(meta, "title"),
+                    Year = Json.Int(meta, "year"),
+                    Duration = Json.Int(meta, "duration") / 1000
+                };
+                string thumb = Json.Str(meta, "thumb");
+                switch (item.Kind)
+                {
+                    case "album":
+                        item.Subtitle = Json.Str(meta, "parentTitle");
+                        item.Detail = item.Year > 0 ? item.Year.ToString() : "";
+                        item.Uri = $"/library/metadata/{id}/children";
+                        break;
+                    case "artist":
+                        item.Subtitle = "Artist";
+                        item.Uri = $"/library/metadata/{id}/allLeaves";
+                        break;
+                    case "playlist":
+                        item.Subtitle = "Playlist";
+                        int count = Json.Int(meta, "leafCount");
+                        item.Detail = count == 1 ? "1 track" : $"{count} tracks";
+                        item.Uri = $"/playlists/{id}/items";
+                        thumb = Json.Str(meta, "composite");
+                        break;
+                    default:
+                        item.Kind = "track";
+                        item.Subtitle = TrackArtist(meta);
+                        item.Detail = item.DurationFormatted;
+                        item.TrackNumber = Json.Int(meta, "index");
+                        item.Uri = containerPath != null ? $"{containerPath}#{id}" : $"/library/metadata/{id}";
+                        item.DownloadState = DownloadStore.Instance.TrackState(id);
+                        if (thumb.Length == 0) thumb = Json.Str(meta, "parentThumb");
+                        break;
+                }
+                item.ImageUrl = thumb;
+                item.ResolvedImageUrl = ResolveImageUrl(thumb);
+                items.Add(item);
+            }
+            return items;
+        }
+
+        private static string TrackArtist(JsonObject meta)
+        {
+            string artist = Json.Str(meta, "originalTitle");
+            return artist.Length > 0 ? artist : Json.Str(meta, "grandparentTitle");
+        }
+
+        /// <summary>Square cover of a fixed size, scaled by the server so lists stay light on mobile data.</summary>
+        public string ResolveImageUrl(string thumb)
+        {
+            if (string.IsNullOrEmpty(thumb)) return "";
+            return DownloadStore.Instance.LocalCover(thumb) ?? RemoteImageUrl(thumb);
+        }
+
+        public string RemoteImageUrl(string thumb)
+        {
+            if (string.IsNullOrEmpty(_baseUrl)) return "";
+            return $"{_baseUrl}/photo/:/transcode?width={ImageSize}&height={ImageSize}&minSize=1&upscale=1" +
+                   $"&url={Uri.EscapeDataString(thumb)}&X-Plex-Token={Uri.EscapeDataString(_serverToken)}";
+        }
+
+        // ------------------------------------------------------------ Playback
+
+        /// <summary>
+        /// Plays what <see cref="MediaListItem.Uri"/> points at: a track, or every track of an album,
+        /// artist or playlist. "path#ratingKey" starts the list at that track.
+        /// </summary>
+        public async Task PlayMediaAsync(string uri, bool shuffle = false)
+        {
+            if (string.IsNullOrEmpty(uri)) return;
+            string[] parts = uri.Split('#');
+            var box = await LibraryAsync(parts[0]);
+            var tracks = Json.Objects(box, "Metadata").Select(ToTrack).Where(t => t.PartKey.Length > 0).ToList();
+            if (tracks.Count == 0) return;
+
+            int start = parts.Length > 1 ? Math.Max(0, tracks.FindIndex(t => t.RatingKey == parts[1])) : 0;
+            var player = PlexPlayer.Instance;
+            await DispatchUiAsync(() =>
+            {
+                player.Play(tracks, start, StreamUri, ResolveImageUrl);
+                if (shuffle) player.SetShuffle(true);
+            });
+        }
+
+        private static PlexTrack ToTrack(JsonObject meta)
+        {
+            var media = Json.Objects(meta, "Media").FirstOrDefault();
+            string thumb = Json.Str(meta, "thumb");
+            string key = Json.Str(meta, "ratingKey");
+            return new PlexTrack
+            {
+                RatingKey = key,
+                Title = Json.Str(meta, "title"),
+                Artist = TrackArtist(meta),
+                Album = Json.Str(meta, "parentTitle"),
+                Thumb = thumb.Length > 0 ? thumb : Json.Str(meta, "parentThumb"),
+                DurationSec = Json.Int(meta, "duration") / 1000,
+                TrackNumber = Json.Int(meta, "index"),
+                PartKey = Json.Str(Json.Objects(media, "Part").FirstOrDefault(), "key"),
+                Container = Json.Str(media, "audioCodec"),
+                Downloaded = DownloadStore.Instance.LocalFile(key) != null
+            };
+        }
+
+        /// <summary>Keeps an album or playlist on the phone. False when its track list could not be read.</summary>
+        public Task<bool> DownloadAsync(MediaListItem item) => KeepAsync(item.Id, item.Kind, item, item.Uri);
+
+        /// <summary>Keeps one song on the phone.</summary>
+        public Task<bool> DownloadTrackAsync(MediaListItem item)
+        {
+            return KeepAsync(DownloadStore.SingleId(item.Id), "track", item, $"/library/metadata/{item.Id}");
+        }
+
+        private async Task<bool> KeepAsync(string groupId, string kind, MediaListItem item, string tracksPath)
+        {
+            var tracks = Json.Objects(await GetAsync(tracksPath), "Metadata").Where(m => ToTrack(m).PartKey.Length > 0).ToList();
+            if (tracks.Count == 0) return false;
+
+            var group = new JsonObject();
+            group["ratingKey"] = JsonValue.CreateStringValue(groupId);
+            group["type"] = JsonValue.CreateStringValue(kind);
+            group["title"] = JsonValue.CreateStringValue(item.Title);
+            if (item.Kind == "playlist") group["composite"] = JsonValue.CreateStringValue(item.ImageUrl);
+            DownloadStore.Instance.Add(group, tracks);
+            return true;
+        }
+
+        /// <summary>Where a track downloads from, and the file extension of what arrives.</summary>
+        public Uri DownloadSource(JsonObject meta, out string extension)
+        {
+            var track = ToTrack(meta);
+            extension = track.NeedsConversion ? "mp3" : new string(track.PartKey.Substring(track.PartKey.LastIndexOf('.') + 1).Where(char.IsLetterOrDigit).ToArray());
+            if (extension.Length == 0 || extension.Length > 5) extension = track.Container;
+            return RemoteStreamUri(track);
+        }
+
+        private Uri StreamUri(PlexTrack track) => DownloadStore.Instance.LocalFile(track.RatingKey) ?? RemoteStreamUri(track);
+
+        private Uri RemoteStreamUri(PlexTrack track)
+        {
+            string token = Uri.EscapeDataString(_serverToken);
+            if (!track.NeedsConversion) return new Uri($"{_baseUrl}{track.PartKey}?X-Plex-Token={token}");
+
+            const string profile = "add-transcode-target(type=musicProfile&context=streaming&protocol=http&container=mp3&audioCodec=mp3)";
+            return new Uri($"{_baseUrl}/music/:/transcode/universal/start.mp3" +
+                           $"?path={Uri.EscapeDataString("/library/metadata/" + track.RatingKey)}&mediaIndex=0&partIndex=0" +
+                           "&protocol=http&directPlay=0&directStream=0&musicBitrate=320&hasMDE=1" +
+                           $"&session={Guid.NewGuid()}&X-Plex-Client-Profile-Extra={Uri.EscapeDataString(profile)}" +
+                           $"&X-Plex-Client-Identifier={_clientId}&X-Plex-Product=PlxFlow&X-Plex-Platform=Windows&X-Plex-Token={token}");
+        }
+
+        public List<MediaListItem> QueueItems()
+        {
+            return PlexPlayer.Instance.Queue.Select((track, index) => new MediaListItem
+            {
+                Id = track.RatingKey,
+                Kind = "queue",
+                Title = track.Title,
+                Subtitle = track.Artist,
+                Duration = track.DurationSec,
+                Detail = track.DurationSec > 0 ? $"{track.DurationSec / 60}:{track.DurationSec % 60:D2}" : "",
+                TrackNumber = index + 1,
+                QueueItemId = index.ToString(),
+                IsCurrent = index == PlexPlayer.Instance.CurrentIndex,
+                DownloadState = DownloadStore.Instance.TrackState(track.RatingKey),
+                ImageUrl = track.Thumb,
+                ResolvedImageUrl = ResolveImageUrl(track.Thumb)
+            }).ToList();
+        }
+
+        public void JumpToQueueItem(string queueItemId)
+        {
+            if (int.TryParse(queueItemId, out int index)) PlexPlayer.Instance.JumpTo(index);
+        }
+    }
+}

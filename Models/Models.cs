@@ -1,0 +1,137 @@
+using System.Collections.Generic;
+using System.ComponentModel;
+using Windows.Data.Json;
+using Windows.UI;
+using Windows.UI.Xaml;
+using Windows.UI.Xaml.Media;
+
+namespace PlxFlow.Models
+{
+    public class AuthResult
+    {
+        public bool Success { get; set; }
+        public string Error { get; set; } = "";
+    }
+
+    /// <summary>Tolerant readers for Plex JSON, where numbers and strings are used interchangeably.</summary>
+    public static class Json
+    {
+        public static string Str(JsonObject obj, string name)
+        {
+            if (obj == null || !obj.ContainsKey(name)) return "";
+            var value = obj.GetNamedValue(name);
+            switch (value.ValueType)
+            {
+                case JsonValueType.String: return value.GetString();
+                case JsonValueType.Number: return value.GetNumber().ToString("0");
+                case JsonValueType.Boolean: return value.GetBoolean() ? "true" : "false";
+                default: return "";
+            }
+        }
+
+        public static int Int(JsonObject obj, string name)
+        {
+            return double.TryParse(Str(obj, name), out var number) ? (int)number : 0;
+        }
+
+        public static IEnumerable<JsonObject> Objects(JsonObject obj, string name)
+        {
+            if (obj == null || !obj.ContainsKey(name) || obj.GetNamedValue(name).ValueType != JsonValueType.Array) yield break;
+            foreach (var value in obj.GetNamedArray(name))
+                if (value.ValueType == JsonValueType.Object) yield return value.GetObject();
+        }
+    }
+
+    /// <summary>One playable track: what the queue holds.</summary>
+    public class PlexTrack
+    {
+        public string RatingKey { get; set; } = "";
+        public string Title { get; set; } = "";
+        public string Artist { get; set; } = "";
+        public string Album { get; set; } = "";
+        public string Thumb { get; set; } = "";
+        public int DurationSec { get; set; }
+        public int TrackNumber { get; set; }
+        /// <summary>Server path of the original audio file, e.g. /library/parts/1/2/file.flac.</summary>
+        public string PartKey { get; set; } = "";
+        public string Container { get; set; } = "";
+        /// <summary>Plays from the copy kept on the phone.</summary>
+        public bool Downloaded { get; set; }
+        /// <summary>Formats the phone cannot decode are converted to MP3 by the server.</summary>
+        public bool NeedsConversion => Container != "flac" && Container != "mp3" && Container != "aac" && Container != "alac";
+    }
+
+    /// <summary>Playback state of this phone, in the shape the now-playing UI reads.</summary>
+    public class Player
+    {
+        public string State { get; set; } = "idle";
+        public bool IsPlaying { get; set; }
+        public string Title { get; set; } = "";
+        public string Artist { get; set; } = "";
+        public string Album { get; set; } = "";
+        public string ImageUrl { get; set; } = "";
+        public string Uri { get; set; } = "";
+        public string Format { get; set; } = "";
+        public bool Converted { get; set; }
+        public bool Downloaded { get; set; }
+        public double ElapsedTime { get; set; }
+        public double Duration { get; set; }
+        public string RepeatMode { get; set; } = "off";
+        public bool ShuffleEnabled { get; set; }
+    }
+
+    public class MediaListItem : INotifyPropertyChanged
+    {
+        public string Id { get; set; } = "";
+        public string Kind { get; set; } = "track"; // album, artist, track, playlist, queue
+        public string Title { get; set; } = "";
+        public string Subtitle { get; set; } = "";
+        public string Detail { get; set; } = "";
+        public string ImageUrl { get; set; } = "";
+        public string ResolvedImageUrl { get; set; }
+        /// <summary>What to hand to PlexClient.PlayMediaAsync to play this item.</summary>
+        public string Uri { get; set; } = "";
+        public int Year { get; set; }
+        public int Duration { get; set; }
+        public int TrackNumber { get; set; } = 1;
+        public string QueueItemId { get; set; } = "";
+
+        public event PropertyChangedEventHandler PropertyChanged;
+        private bool _isCurrent;
+        /// <summary>The queue row of the track that is playing.</summary>
+        public bool IsCurrent
+        {
+            get => _isCurrent;
+            set
+            {
+                if (_isCurrent == value) return;
+                _isCurrent = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CurrentVisibility)));
+            }
+        }
+        public Visibility CurrentVisibility => _isCurrent ? Visibility.Visible : Visibility.Collapsed;
+
+        private string _downloadState = "";
+        /// <summary>For a song: "" when it is only on the server, "pending" while it downloads, "done" on the phone.</summary>
+        public string DownloadState
+        {
+            get => _downloadState;
+            set
+            {
+                if (_downloadState == value) return;
+                _downloadState = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(DownloadGlyph)));
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(DownloadBrush)));
+            }
+        }
+        public Visibility DownloadVisibility => Kind == "track" || Kind == "queue" ? Visibility.Visible : Visibility.Collapsed;
+        // Segoe MDL2: Download, Sync, CheckMark.
+        public string DownloadGlyph => _downloadState == "done" ? "\uE73E" : _downloadState == "pending" ? "\uE895" : "\uE896";
+        public Brush DownloadBrush => _downloadState == "done"
+            ? (Brush)Application.Current.Resources["AccentBrush"]
+            : new SolidColorBrush(Color.FromArgb(255, 110, 110, 110));
+
+        public string TrackNumText => TrackNumber > 0 ? TrackNumber.ToString() : "•";
+        public string DurationFormatted => Duration <= 0 ? "--:--" : $"{Duration / 60}:{Duration % 60:D2}";
+    }
+}
