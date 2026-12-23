@@ -410,6 +410,21 @@ namespace PlxFlow.Services
         /// Plays what <see cref="MediaListItem.Uri"/> points at: a track, or every track of an album,
         /// artist or playlist. "path#ratingKey" starts the list at that track.
         /// </summary>
+        /// <summary>
+        /// Adds what <see cref="MediaListItem.Uri"/> points at to the end of the queue: every track of an
+        /// album, artist or playlist, or for "path#ratingKey" that one track. Returns how many were added.
+        /// </summary>
+        public async Task<int> EnqueueAsync(string uri)
+        {
+            if (string.IsNullOrEmpty(uri)) return 0;
+            string[] parts = uri.Split('#');
+            var tracks = Json.Objects(await LibraryAsync(parts[0]), "Metadata").Select(ToTrack)
+                .Where(t => t.PartKey.Length > 0 && (parts.Length == 1 || t.RatingKey == parts[1])).ToList();
+            if (tracks.Count > 0)
+                await DispatchUiAsync(() => PlexPlayer.Instance.Append(tracks, StreamUri, ResolveImageUrl));
+            return tracks.Count;
+        }
+
         public async Task PlayMediaAsync(string uri, bool shuffle = false)
         {
             if (string.IsNullOrEmpty(uri)) return;

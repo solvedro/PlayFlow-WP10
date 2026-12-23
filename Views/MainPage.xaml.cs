@@ -295,6 +295,22 @@ namespace PlxFlow.Views
         }
 
         /// <summary>The download button on a song's row: saves the song, or removes it again.</summary>
+        private async void RowQueue_Click(object sender, RoutedEventArgs e)
+        {
+            var button = (Button)sender;
+            if (!(button.DataContext is MediaListItem item) || !(button.Content is FontIcon icon)) return;
+            button.IsEnabled = false;
+            int added = await _client.EnqueueAsync(item.Uri);
+            // A tick for a moment confirms it; nothing changes when the item could not be loaded.
+            if (added > 0)
+            {
+                icon.Glyph = "";
+                await Task.Delay(1200);
+                icon.Glyph = "";
+            }
+            button.IsEnabled = true;
+        }
+
         private async void RowDownload_Click(object sender, RoutedEventArgs e)
         {
             if (!((sender as FrameworkElement)?.DataContext is MediaListItem item)) return;

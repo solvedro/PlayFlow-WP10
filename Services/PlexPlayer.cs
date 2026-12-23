@@ -60,19 +60,7 @@ namespace PlxFlow.Services
                 AutoRepeatEnabled = _repeat == "all",
                 MaxPlayedItemsToKeepOpen = 1
             };
-            foreach (var track in tracks)
-            {
-                var item = new MediaPlaybackItem(MediaSource.CreateFromUri(streamUri(track)));
-                var props = item.GetDisplayProperties();
-                props.Type = MediaPlaybackType.Music;
-                props.MusicProperties.Title = track.Title;
-                props.MusicProperties.Artist = track.Artist;
-                props.MusicProperties.AlbumTitle = track.Album;
-                string art = resolveImage(track.Thumb);
-                if (art.Length > 0) props.Thumbnail = RandomAccessStreamReference.CreateFromUri(new Uri(art));
-                item.ApplyDisplayProperties(props);
-                list.Items.Add(item);
-            }
+            foreach (var track in tracks) list.Items.Add(ToItem(track, streamUri));
             _tracks.AddRange(tracks);
             list.StartingItem = list.Items[Math.Max(0, Math.Min(startIndex, tracks.Count - 1))];
             list.CurrentItemChanged += List_CurrentItemChanged;
@@ -82,6 +70,33 @@ namespace PlxFlow.Services
             _player.Source = list;
             _player.Play();
             StateChanged?.Invoke();
+        }
+
+        /// <summary>Adds tracks to the end of the queue; with nothing queued it starts playing them.</summary>
+        public void Append(IList<PlexTrack> tracks, Func<PlexTrack, Uri> streamUri, Func<string, string> resolveImage)
+        {
+            if (_list == null)
+            {
+                Play(tracks, 0, streamUri, resolveImage);
+                return;
+            }
+            foreach (var track in tracks) _list.Items.Add(ToItem(track, streamUri));
+            _tracks.AddRange(tracks);
+            StateChanged?.Invoke();
+        }
+
+        private MediaPlaybackItem ToItem(PlexTrack track, Func<PlexTrack, Uri> streamUri)
+        {
+            var item = new MediaPlaybackItem(MediaSource.CreateFromUri(streamUri(track)));
+            var props = item.GetDisplayProperties();
+            props.Type = MediaPlaybackType.Music;
+            props.MusicProperties.Title = track.Title;
+            props.MusicProperties.Artist = track.Artist;
+            props.MusicProperties.AlbumTitle = track.Album;
+            string art = _resolveImage(track.Thumb);
+            if (art.Length > 0) props.Thumbnail = RandomAccessStreamReference.CreateFromUri(new Uri(art));
+            item.ApplyDisplayProperties(props);
+            return item;
         }
 
         private void List_CurrentItemChanged(MediaPlaybackList sender, CurrentMediaPlaybackItemChangedEventArgs args)

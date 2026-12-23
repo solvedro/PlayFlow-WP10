@@ -124,6 +124,8 @@ namespace PlxFlow.Models
                 PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(DownloadBrush)));
             }
         }
+        /// <summary>Everything but a queue row can be added to the queue.</summary>
+        public Visibility QueueVisibility => Kind == "queue" ? Visibility.Collapsed : Visibility.Visible;
         public Visibility DownloadVisibility => Kind == "track" || Kind == "queue" ? Visibility.Visible : Visibility.Collapsed;
         // Segoe MDL2: Download, Sync, CheckMark.
         public string DownloadGlyph => _downloadState == "done" ? "\uE73E" : _downloadState == "pending" ? "\uE895" : "\uE896";
