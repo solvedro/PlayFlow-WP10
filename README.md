@@ -8,12 +8,31 @@ PlxFlow is an unofficial, independent client. It is not affiliated with, endorse
 
 - Sign-in with a link code: the phone shows four characters, you enter them at `plex.tv/link` on another device. No password is typed into the app.
 - Finds your server by itself and uses the most direct connection that answers: local network, remote, or relay.
-- Albums, artists, songs and playlists with artwork and search.
+- Albums, artists, songs and playlists with artwork. Search finds albums by title or artist, and songs by title, artist or album.
 - Plays the original file (FLAC, MP3, AAC, ALAC). Formats the phone cannot decode, such as DTS, are converted to MP3 by the server.
-- A queue on the phone with shuffle, repeat, seek and background playback with lock-screen controls.
+- A queue on the phone with shuffle, repeat, seek and background playback with lock-screen controls. The **+** on any song, album, playlist or artist adds it to the end of the queue.
 - Offline downloads: a whole album or playlist, or single songs. Saved music plays from the phone, and when the server is out of reach the library shows what is saved.
 - Cover flow in landscape.
 - Three accent colours.
+
+## Screenshots
+
+<p>
+  <img src="docs/screenshots/now-playing.png" width="230" alt="Now playing">
+  <img src="docs/screenshots/search.png" width="230" alt="Album search by artist name">
+  <img src="docs/screenshots/artist.png" width="230" alt="Artist with albums">
+</p>
+<p>
+  <img src="docs/screenshots/playlists.png" width="230" alt="Playlists">
+  <img src="docs/screenshots/queue.png" width="230" alt="Queue with the playing track marked">
+</p>
+
+Cover flow in landscape, and an album's track list opened from it:
+
+<p>
+  <img src="docs/screenshots/cover-flow.png" width="420" alt="Cover flow">
+  <img src="docs/screenshots/cover-flow-tracks.png" width="420" alt="Track list in cover flow">
+</p>
 
 ## Install
 
@@ -63,7 +82,7 @@ The version is in `Package.appxmanifest` and repeated in the package paths in `d
 
 A personal project at an early version. Known gaps:
 
-- The queue cannot be cleared from the interface.
+- The queue cannot be cleared from the interface, and additions always go to the end (no "play next").
 - An album whose songs were removed one by one shows as incomplete and cannot be completed again in one tap.
 - Formats the phone cannot decode are converted by the server to 320 kbps MP3.
 - Only the first music library of the first server on the account is used.
