@@ -287,8 +287,19 @@ namespace PlxFlow.Services
             }
             string path = $"/library/sections/{section}/all?type={type}&sort=titleSort" +
                           $"&X-Plex-Container-Start=0&X-Plex-Container-Size={limit}";
-            if (!string.IsNullOrWhiteSpace(search)) path += "&title=" + Uri.EscapeDataString(search.Trim());
-            return ToItems(await LibraryAsync(path), null);
+            if (string.IsNullOrWhiteSpace(search)) return ToItems(await LibraryAsync(path), null);
+
+            // A search also finds albums by their artist, and songs by their artist or album.
+            // Offline, the one "title" request is answered from the saved tracks and covers all of these.
+            string term = Uri.EscapeDataString(search.Trim());
+            var fields = new List<string> { "title" };
+            if (IsConnected && type != 8) fields.Add("artist.title");
+            if (IsConnected && type == 10) fields.Add("album.title");
+            var found = new List<MediaListItem>();
+            foreach (string field in fields)
+                foreach (var item in ToItems(await LibraryAsync($"{path}&{field}={term}"), null))
+                    if (!found.Any(f => f.Id == item.Id)) found.Add(item);
+            return found;
         }
 
         public Task<List<MediaListItem>> FetchAlbumsAsync(string search = null, int limit = 500) => FetchSectionAsync(9, search, limit);

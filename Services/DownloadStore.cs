@@ -162,7 +162,8 @@ namespace PlxFlow.Services
         {
             string search = Uri.UnescapeDataString(Regex.Match(path, @"[?&]title=([^&]*)").Groups[1].Value);
             Func<IEnumerable<JsonObject>, IEnumerable<JsonObject>> byTitle = items => items
-                .Where(i => Json.Str(i, "title").IndexOf(search, StringComparison.CurrentCultureIgnoreCase) >= 0)
+                .Where(i => new[] { "title", "parentTitle", "grandparentTitle" }
+                    .Any(f => Json.Str(i, f).IndexOf(search, StringComparison.CurrentCultureIgnoreCase) >= 0))
                 .OrderBy(i => Json.Str(i, "title"), StringComparer.CurrentCultureIgnoreCase);
 
             var match = Regex.Match(path, @"^/library/sections/[^/]+/all\?type=(\d+)");
