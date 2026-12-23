@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.InteropServices.WindowsRuntime;
 using System.Threading;
 using System.Threading.Tasks;
 using PlxFlow.Models;
@@ -100,7 +101,9 @@ namespace PlxFlow.Services
                 using (var response = await _http.SendRequestAsync(request).AsTask(cts.Token))
                 {
                     reply.Status = (int)response.StatusCode;
-                    reply.Body = await response.Content.ReadAsStringAsync().AsTask(cts.Token);
+                    // Decoded here as UTF-8: the server sends no charset, and the phone then assumes Latin-1.
+                    var bytes = await response.Content.ReadAsBufferAsync().AsTask(cts.Token);
+                    reply.Body = System.Text.Encoding.UTF8.GetString(bytes.ToArray());
                 }
             }
             catch (OperationCanceledException)
