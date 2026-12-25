@@ -391,13 +391,18 @@ namespace PlxFlow.Services
                 }
 
                 var file = await _audio.CreateFileAsync(name + ".part", CreationCollisionOption.ReplaceExisting);
-                long size;
-                using (var input = (await response.Content.ReadAsInputStreamAsync()).AsStreamForRead())
-                using (var output = await file.OpenStreamForWriteAsync())
+                // Off the UI thread: closing the file flushes it synchronously, and on a slow SD card
+                // that would freeze the app for as long as the card takes.
+                long size = await Task.Run(async () =>
                 {
-                    await input.CopyToAsync(output, 256 * 1024);
-                    size = output.Length;
-                }
+                    using (var input = (await response.Content.ReadAsInputStreamAsync()).AsStreamForRead())
+                    using (var output = await file.OpenStreamForWriteAsync().ConfigureAwait(false))
+                    {
+                        await input.CopyToAsync(output, 256 * 1024).ConfigureAwait(false);
+                        await output.FlushAsync().ConfigureAwait(false);
+                        return output.Length;
+                    }
+                });
 
                 if (!_tracks.ContainsKey(key))
                 {
