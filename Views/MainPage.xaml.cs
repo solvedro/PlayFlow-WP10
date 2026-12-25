@@ -176,6 +176,12 @@ namespace PlxFlow.Views
 
         private void OnBackRequested(object sender, BackRequestedEventArgs e)
         {
+            if (SettingsQrScanner.Visibility == Visibility.Visible)
+            {
+                _ = SettingsQrScanner.StopAsync();
+                e.Handled = true;
+                return;
+            }
             if (SettingsOverlay.Visibility == Visibility.Visible)
             {
                 SettingsOverlay.Visibility = Visibility.Collapsed;
@@ -1377,8 +1383,72 @@ namespace PlxFlow.Views
         {
             TvSettingsServer.Text = _client.ServerName;
             TvSettingsConnection.Text = _client.ServerUrl;
+            var wg = Services.WireGuard.WireGuardManager.Instance;
+            ToggleWireGuard.IsOn = wg.IsEnabled;
+            TbSettingsWgConfig.Text = wg.RawConfigText ?? "";
+            PanelSettingsWg.Visibility = wg.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
+            TvSettingsWgStatus.Text = wg.IsEnabled ? wg.StatusSummary : "";
             UpdateDownloadUi();
             SettingsOverlay.Visibility = Visibility.Visible;
+        }
+
+        private void ToggleWireGuard_Toggled(object sender, RoutedEventArgs e)
+        {
+            if (PanelSettingsWg != null)
+                PanelSettingsWg.Visibility = ToggleWireGuard.IsOn ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private async void ImportSettingsWg_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                var picker = new FileOpenPicker();
+                picker.FileTypeFilter.Add(".conf");
+                picker.FileTypeFilter.Add(".txt");
+                picker.FileTypeFilter.Add("*");
+                var file = await picker.PickSingleFileAsync();
+                if (file != null) TbSettingsWgConfig.Text = await FileIO.ReadTextAsync(file);
+            }
+            catch { }
+        }
+
+        private async void ScanSettingsQr_Click(object sender, RoutedEventArgs e)
+        {
+            await SettingsQrScanner.StartAsync();
+        }
+
+        private void SettingsQrScanner_ConfigScanned(string qrConf)
+        {
+            TbSettingsWgConfig.Text = qrConf;
+            TvSettingsWgStatus.Text = "QR code read. Apply to connect";
+        }
+
+        /// <summary>Saves the tunnel settings, brings the tunnel up and looks the server up again through it.</summary>
+        private async void ApplyWg_Click(object sender, RoutedEventArgs e)
+        {
+            var wg = Services.WireGuard.WireGuardManager.Instance;
+            BtnApplyWg.IsEnabled = false;
+            try
+            {
+                wg.StopTunnel();
+                wg.SaveSettings(ToggleWireGuard.IsOn, TbSettingsWgConfig.Text ?? "");
+                if (wg.IsEnabled)
+                {
+                    TvSettingsWgStatus.Text = "Starting WireGuard tunnel...";
+                    await wg.EnsureTunnelUpAsync();
+                    TvSettingsWgStatus.Text = wg.StatusSummary;
+                }
+                else TvSettingsWgStatus.Text = "";
+
+                var result = await _client.ReconnectAsync();
+                TvSettingsConnection.Text = result.Success ? _client.ServerUrl : result.Error;
+                if (result.Success) _ = LoadTabAsync(_currentTab, "");
+            }
+            catch (Exception ex)
+            {
+                TvSettingsWgStatus.Text = ex.Message;
+            }
+            BtnApplyWg.IsEnabled = true;
         }
 
         private void CloseSettings_Click(object sender, RoutedEventArgs e)

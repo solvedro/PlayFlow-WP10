@@ -87,7 +87,7 @@ namespace PlxFlow.Services
             var reply = new Reply();
             try
             {
-                var request = new HttpRequestMessage(method, new Uri(url));
+                var request = new HttpRequestMessage(method, new Uri(WireGuard.WireGuardManager.Instance.ProxyUrl(url)));
                 request.Headers.Append("Accept", "application/json");
                 request.Headers.Append("X-Plex-Product", "PlxFlow");
                 request.Headers.Append("X-Plex-Version", "0.1");
@@ -226,14 +226,28 @@ namespace PlxFlow.Services
         /// <summary>Probes every advertised address at once and returns the most direct one that answers.</summary>
         private async Task<string> FirstReachableAsync(IEnumerable<JsonObject> connections, string token)
         {
-            var candidates = connections
+            var all = connections.ToList();
+            var candidates = all
                 .Select(c => new
                 {
                     Uri = Json.Str(c, "uri"),
-                    Rank = Json.Str(c, "relay") == "true" ? 2 : Json.Str(c, "local") == "true" ? 0 : 1
+                    Rank = Json.Str(c, "relay") == "true" ? 3 : Json.Str(c, "local") == "true" ? 0 : 2
                 })
                 .Where(c => c.Uri.Length > 0)
                 .ToList();
+
+            // With the WireGuard tunnel on, the server's address on its own network is reachable from
+            // anywhere. It is asked over plain http, which is all the tunnel carries; WireGuard encrypts it.
+            var wg = WireGuard.WireGuardManager.Instance;
+            if (wg.IsEnabled && await wg.EnsureTunnelUpAsync())
+            {
+                candidates.AddRange(all
+                    .Where(c => Json.Str(c, "local") == "true" && Json.Str(c, "relay") != "true")
+                    .Select(c => new { Address = Json.Str(c, "address"), Port = Json.Str(c, "port") })
+                    .Where(c => c.Port.Length > 0 && System.Net.IPAddress.TryParse(c.Address, out var ip) &&
+                                ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && wg.ShouldTunnel(c.Address))
+                    .Select(c => new { Uri = $"http://{c.Address}:{c.Port}", Rank = 1 }));
+            }
             var probes = candidates.Select(c => SendAsync(HttpMethod.Get, c.Uri + "/identity", token, 8)).ToList();
             var replies = await Task.WhenAll(probes);
             return candidates.Where((c, i) => replies[i].Ok).OrderBy(c => c.Rank).Select(c => c.Uri).FirstOrDefault();
@@ -253,6 +267,9 @@ namespace PlxFlow.Services
             }
             return await ConnectAsync();
         }
+
+        /// <summary>Looks the server up again, after the tunnel was switched on, off or reconfigured.</summary>
+        public Task<AuthResult> ReconnectAsync() => ConnectAsync();
 
         public void Logout()
         {
@@ -400,8 +417,9 @@ namespace PlxFlow.Services
         public string RemoteImageUrl(string thumb)
         {
             if (string.IsNullOrEmpty(_baseUrl)) return "";
-            return $"{_baseUrl}/photo/:/transcode?width={ImageSize}&height={ImageSize}&minSize=1&upscale=1" +
-                   $"&url={Uri.EscapeDataString(thumb)}&X-Plex-Token={Uri.EscapeDataString(_serverToken)}";
+            return WireGuard.WireGuardManager.Instance.ProxyUrl(
+                   $"{_baseUrl}/photo/:/transcode?width={ImageSize}&height={ImageSize}&minSize=1&upscale=1" +
+                   $"&url={Uri.EscapeDataString(thumb)}&X-Plex-Token={Uri.EscapeDataString(_serverToken)}");
         }
 
         // ------------------------------------------------------------ Playback
@@ -496,7 +514,9 @@ namespace PlxFlow.Services
 
         private Uri StreamUri(PlexTrack track) => DownloadStore.Instance.LocalFile(track.RatingKey) ?? RemoteStreamUri(track);
 
-        private Uri RemoteStreamUri(PlexTrack track)
+        private Uri RemoteStreamUri(PlexTrack track) => new Uri(WireGuard.WireGuardManager.Instance.ProxyUrl(ServerStreamUri(track).AbsoluteUri));
+
+        private Uri ServerStreamUri(PlexTrack track)
         {
             string token = Uri.EscapeDataString(_serverToken);
             if (!track.NeedsConversion) return new Uri($"{_baseUrl}{track.PartKey}?X-Plex-Token={token}");

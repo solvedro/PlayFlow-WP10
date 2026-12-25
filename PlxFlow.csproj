@@ -104,6 +104,16 @@
     <Compile Include="Services\DownloadStore.cs" />
     <Compile Include="Services\PlexClient.cs" />
     <Compile Include="Services\PlexPlayer.cs" />
+    <Compile Include="Services\WireGuard\WireGuardConfig.cs" />
+    <Compile Include="Services\WireGuard\WireGuardCrypto.cs" />
+    <Compile Include="Services\WireGuard\WireGuardSession.cs" />
+    <Compile Include="Services\WireGuard\UserspaceTcpStack.cs" />
+    <Compile Include="Services\WireGuard\WgTransport.cs" />
+    <Compile Include="Services\WireGuard\WireGuardManager.cs" />
+    <Compile Include="Services\WireGuard\WgQrHelper.cs" />
+    <Compile Include="Views\QrScannerOverlay.xaml.cs">
+      <DependentUpon>QrScannerOverlay.xaml</DependentUpon>
+    </Compile>
     <Compile Include="Views\CoverFlowLayout.cs" />
     <Compile Include="Views\LoginPage.xaml.cs">
       <DependentUpon>LoginPage.xaml</DependentUpon>
@@ -143,10 +153,17 @@
       <Generator>MSBuild:Compile</Generator>
       <SubType>Designer</SubType>
     </Page>
+    <Page Include="Views\QrScannerOverlay.xaml">
+      <Generator>MSBuild:Compile</Generator>
+      <SubType>Designer</SubType>
+    </Page>
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NETCore.UniversalWindowsPlatform">
       <Version>6.0.8</Version>
+    </PackageReference>
+    <PackageReference Include="ZXing.Net">
+      <Version>0.16.9</Version>
     </PackageReference>
   </ItemGroup>
   <PropertyGroup Condition=" '$(VisualStudioVersion)' == '' or '$(VisualStudioVersion)' &lt; '14.0' ">

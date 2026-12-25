@@ -12,6 +12,7 @@ PlxFlow is an unofficial, independent client. It is not affiliated with, endorse
 - Plays the original file (FLAC, MP3, AAC, ALAC). Formats the phone cannot decode, such as DTS, are converted to MP3 by the server.
 - A queue on the phone with shuffle, repeat, seek and background playback with lock-screen controls. The **+** on any song, album, playlist or artist adds it to the end of the queue.
 - Offline downloads: a whole album or playlist, or single songs. Saved music plays from the phone, and when the server is out of reach the library shows what is saved.
+- A built-in WireGuard tunnel, to reach a server at home without a system VPN or Plex remote access.
 - Cover flow in landscape.
 - Three accent colours.
 
@@ -57,6 +58,12 @@ Open an album or playlist and tap **Download**, or tap the download icon on any 
 
 Files are stored as the server has them, so a FLAC album takes several hundred megabytes.
 
+## WireGuard
+
+In settings, switch **WireGuard tunnel** on, then paste a config, import a `.conf` file or scan its QR code, and tap **Apply tunnel settings**. PlxFlow then reaches the server at its address on your home network, through the tunnel.
+
+The tunnel carries plain HTTP, which WireGuard encrypts. A server with **Secure connections** set to **Required** refuses it; the default, **Preferred**, works. Sign-in and server lookup at plex.tv do not use the tunnel.
+
 ## Build
 
 Requirements: Visual Studio 2022 Build Tools with the UWP workload and the Windows 10 SDK 10.0.15063.
@@ -76,6 +83,7 @@ The version is in `Package.appxmanifest` and repeated in the package paths in `d
 - `Services/PlexClient.cs`: sign-in, server discovery and the library requests.
 - `Services/PlexPlayer.cs`: the queue and playback on the phone.
 - `Services/DownloadStore.cs`: saved files, their index, and the offline library.
+- `Services/WireGuard/`: the userspace WireGuard tunnel, shared with [MAFlow](https://github.com/solvedro/MAFlow-WP10), and the loopback relay the player and image loader fetch through.
 - `Views/MainPage.xaml(.cs)`: almost all of the interface.
 
 ## Status

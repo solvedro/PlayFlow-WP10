@@ -567,6 +567,27 @@
                         <TextBlock x:Name="TvSettingsServer" Text="" FontSize="15" Foreground="#F2F2F2"/>
                         <TextBlock x:Name="TvSettingsConnection" Text="" FontSize="12" Foreground="#6E6E6E" TextWrapping="Wrap" Margin="0,2,0,16"/>
 
+                        <ToggleSwitch x:Name="ToggleWireGuard" Header="WireGuard tunnel" IsOn="False" Foreground="#F2F2F2"
+                                      Margin="0,0,0,8" Toggled="ToggleWireGuard_Toggled"/>
+                        <StackPanel x:Name="PanelSettingsWg" Visibility="Collapsed" Margin="0,0,0,8">
+                            <Grid Margin="0,0,0,4">
+                                <TextBlock Text="WireGuard config" FontSize="12" Foreground="#A0A0A0" VerticalAlignment="Center"/>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <Button Content="Scan QR" Click="ScanSettingsQr_Click"
+                                            Background="#2A2A2A" Foreground="#F2F2F2" BorderThickness="0" Padding="12,4" FontSize="12" Margin="0,0,8,0"/>
+                                    <Button Content="Import .conf" Click="ImportSettingsWg_Click"
+                                            Background="#2A2A2A" Foreground="#F2F2F2" BorderThickness="0" Padding="12,4" FontSize="12"/>
+                                </StackPanel>
+                            </Grid>
+                            <TextBox x:Name="TbSettingsWgConfig" AcceptsReturn="True" TextWrapping="Wrap" Height="108" FontSize="12"
+                                     IsSpellCheckEnabled="False" IsTextPredictionEnabled="False"
+                                     Background="#1F1F1F" BorderBrush="#2A2A2A" Foreground="#F2F2F2" Padding="8,8"
+                                     PlaceholderText="[Interface]&#x0a;PrivateKey = ...&#x0a;Address = 10.x.x.x/24&#x0a;[Peer]&#x0a;PublicKey = ...&#x0a;Endpoint = host:51820"/>
+                        </StackPanel>
+                        <TextBlock x:Name="TvSettingsWgStatus" Text="" FontSize="12" Foreground="#6E6E6E" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                        <Button x:Name="BtnApplyWg" Content="Apply tunnel settings" Click="ApplyWg_Click" HorizontalAlignment="Stretch"
+                                Background="#1F1F1F" Foreground="#F2F2F2" BorderThickness="0" Padding="12,8" Margin="0,0,0,16"/>
+
                         <TextBlock Text="Downloads" FontSize="12" Foreground="#A0A0A0" Margin="0,0,0,4"/>
                         <TextBlock x:Name="TvSettingsDownloads" Text="" FontSize="15" Foreground="#F2F2F2" Margin="0,0,0,8"/>
                         <Button x:Name="BtnRemoveDownloads" Content="Remove all downloads" Click="RemoveDownloads_Click" HorizontalAlignment="Stretch"
@@ -578,6 +599,8 @@
                 </ScrollViewer>
             </Border>
         </Grid>
+
+        <local:QrScannerOverlay x:Name="SettingsQrScanner" Grid.RowSpan="4" Visibility="Collapsed" ConfigScanned="SettingsQrScanner_ConfigScanned"/>
 
     </Grid>
 </Page>
