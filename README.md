@@ -1,6 +1,6 @@
 # PlxFlow
 
-A music player for Windows 10 Mobile that plays the music library of your own Plex Media Server, with downloads for offline listening. Built and used on a Lumia 950 XL (ARM, Windows 10 Mobile 15063–15254).
+A music player for Windows 10 Mobile that plays the music library of your own Plex Media Server, with downloads for offline listening and a built-in WireGuard tunnel for reaching the server away from home. Built and used on a Lumia 950 XL (ARM, Windows 10 Mobile 15063–15254).
 
 PlxFlow is an unofficial, independent client. It is not affiliated with, endorsed by or supported by Plex, Inc. "Plex" is a trademark of Plex, Inc.
 
