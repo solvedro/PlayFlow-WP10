@@ -217,6 +217,7 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <TextBox x:Name="TbSearch" Grid.Column="0" PlaceholderText="Search albums"
                                  InputScope="Search" Background="#161616" BorderBrush="#2A2A2A" Foreground="#F2F2F2"
@@ -228,6 +229,11 @@
                         <Button x:Name="BtnDoSearch" Grid.Column="2" Click="DoSearch_Click"
                                 Background="#1F1F1F" BorderThickness="0" Padding="12,8" Margin="4,0,0,0">
                             <FontIcon Glyph="&#xE721;" FontFamily="Segoe MDL2 Assets" FontSize="16" Foreground="#F2F2F2"/>
+                        </Button>
+                        <Button x:Name="BtnCoverFlow" Grid.Column="3" Click="ToggleCoverFlow_Click" Visibility="Collapsed"
+                                Background="#1F1F1F" BorderThickness="0" Padding="12,8" Margin="4,0,0,0"
+                                ToolTipService.ToolTip="Cover flow">
+                            <FontIcon x:Name="CoverFlowIcon" Glyph="&#xE8A9;" FontFamily="Segoe MDL2 Assets" FontSize="16" Foreground="#F2F2F2"/>
                         </Button>
                     </Grid>
 

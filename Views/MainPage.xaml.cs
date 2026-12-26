@@ -61,6 +61,10 @@ namespace PlxFlow.Views
         private bool _cfAnimating;
         private bool _cfShowSearch;
         private bool _cfIsImmersive;
+        // On a desktop PC cover flow is a manual toggle and never takes over the window; on a phone it
+        // follows landscape orientation and goes full-screen, as before.
+        private static readonly bool IsDesktop = Windows.System.Profile.AnalyticsInfo.VersionInfo.DeviceFamily == "Windows.Desktop";
+        private bool _coverFlowOn;
         private double _cfFlipProgress;
         private double _cfFlipTarget;
         private bool _cfFlipAnimating;
@@ -679,11 +683,17 @@ namespace PlxFlow.Views
                 RenderCoverFlow();
         }
 
+        private void ToggleCoverFlow_Click(object sender, RoutedEventArgs e)
+        {
+            _coverFlowOn = !_coverFlowOn;
+            UpdateLibraryPresentationMode();
+        }
+
         private bool ShouldShowCoverFlow =>
             _currentTab == "albums" &&
             _cfAlbums.Count > 0 &&
             RootGrid.ActualWidth >= 520 &&
-            RootGrid.ActualWidth > RootGrid.ActualHeight;
+            (IsDesktop ? _coverFlowOn : RootGrid.ActualWidth > RootGrid.ActualHeight);
 
         private void UpdateLibraryPresentationMode()
         {
@@ -694,7 +704,10 @@ namespace PlxFlow.Views
             CoverFlowHost.Visibility = showCf ? Visibility.Visible : Visibility.Collapsed;
             LvMedia.Visibility = showCf ? Visibility.Collapsed : Visibility.Visible;
 
-            bool immersive = showCf && DetailOverlay.Visibility != Visibility.Visible;
+            // Desktop keeps its chrome (so the toggle stays reachable) and never goes full-screen.
+            bool immersive = showCf && !IsDesktop && DetailOverlay.Visibility != Visibility.Visible;
+            if (BtnCoverFlow != null)
+                BtnCoverFlow.Visibility = (IsDesktop && _currentTab == "albums" && _cfAlbums.Count > 0) ? Visibility.Visible : Visibility.Collapsed;
             if (TopHeaderBar != null) TopHeaderBar.Visibility = immersive ? Visibility.Collapsed : Visibility.Visible;
             if (BottomNavBar != null) BottomNavBar.Visibility = immersive ? Visibility.Collapsed : Visibility.Visible;
             if (MiniPlayerBar != null) MiniPlayerBar.Visibility = (isNowPlaying || immersive) ? Visibility.Collapsed : Visibility.Visible;
