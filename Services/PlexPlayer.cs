@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
 using PlxFlow.Models;
+using PlxFlow.Services.Audio;
 using Windows.Media;
 using Windows.Media.Core;
 using Windows.Media.Playback;
@@ -9,8 +12,14 @@ using Windows.Storage.Streams;
 namespace PlxFlow.Services
 {
     /// <summary>
-    /// Plays a queue of tracks on this phone. The queue lives here, not on the server.
-    /// MediaPlaybackList gives background playback, the lock-screen controls and track advance for free.
+    /// Plays a queue of tracks on this device. The queue lives here, not on the server.
+    ///
+    /// There are two ways of running it, chosen when a queue is started:
+    /// - Normally the queue is a MediaPlaybackList, which gives background playback, the
+    ///   lock-screen controls and track advance for free. This is the only way on a phone.
+    /// - With exclusive output switched on (a PC), the queue is kept here and each FLAC track
+    ///   is sent straight to the sound device by <see cref="ExclusiveOutput"/>. A track that
+    ///   cannot go that way is played by the media player, one track at a time.
     /// </summary>
     public sealed class PlexPlayer
     {
@@ -20,7 +29,28 @@ namespace PlxFlow.Services
         private readonly List<PlexTrack> _tracks = new List<PlexTrack>();
         private MediaPlaybackList _list;
         private Func<string, string> _resolveImage = thumb => "";
+        private Func<PlexTrack, Uri> _streamUri;
         private string _repeat = "off";
+
+        // The exclusive-output way of running the queue.
+        private readonly object _gate = new object();
+        private bool _own;
+        private List<int> _order = new List<int>();       // play order, as indexes into _tracks
+        private int _at = -1;                             // position in _order
+        private bool _ownShuffle;
+        private bool _ownPlaying;
+        private ExclusiveOutput _engine;
+        private bool _viaMediaPlayer;                     // the current track is on the media player
+        private double _resumeAt = -1;                    // where to pick up when nothing is open
+        private readonly HashSet<string> _notExclusive = new HashSet<string>();
+        private string _lastOutputError = "";
+        private PlexTrack _qualityAsked;
+
+        private async System.Threading.Tasks.Task LoadQualityAsync(PlexTrack track)
+        {
+            await PlexClient.Instance.LoadQualityAsync(track);
+            if (track.SampleRate > 0) await PlexClient.DispatchUiAsync(() => StateChanged?.Invoke());
+        }
 
         /// <summary>Raised on a background thread whenever anything in <see cref="Snapshot"/> may have changed.</summary>
         public event Action StateChanged;
@@ -30,6 +60,35 @@ namespace PlxFlow.Services
             _player.AudioCategory = MediaPlayerAudioCategory.Media;
             _player.PlaybackSession.PlaybackStateChanged += (s, e) => StateChanged?.Invoke();
             _player.MediaFailed += (s, e) => StateChanged?.Invoke();
+            _player.MediaEnded += (s, e) =>
+            {
+                OnUi(() => { lock (_gate) if (_own && _viaMediaPlayer) Advance(true); });
+            };
+            _player.SystemMediaTransportControls.ButtonPressed += (s, e) =>
+            {
+                if (!_own) return;
+                var button = e.Button;
+                OnUi(() =>
+                {
+                    switch (button)
+                    {
+                        case SystemMediaTransportControlsButton.Play: if (!IsPlaying) PlayPause(); break;
+                        case SystemMediaTransportControlsButton.Pause: if (IsPlaying) PlayPause(); break;
+                        case SystemMediaTransportControlsButton.Next: Next(); break;
+                        case SystemMediaTransportControlsButton.Previous: Previous(); break;
+                    }
+                });
+            };
+        }
+
+        /// <summary>
+        /// Everything that changes what plays runs on the interface thread. Media keys, the end of a
+        /// track and the output engine report on threads of their own; acting there while the
+        /// interface thread waits for the queue's lock left the two waiting on each other.
+        /// </summary>
+        private static void OnUi(Action work)
+        {
+            var ignored = PlexClient.DispatchUiAsync(work);
         }
 
         public IReadOnlyList<PlexTrack> Queue => _tracks;
@@ -38,15 +97,33 @@ namespace PlxFlow.Services
         {
             get
             {
+                if (_own) lock (_gate) return _at >= 0 && _at < _order.Count ? _order[_at] : -1;
                 if (_list == null) return -1;
                 uint index = _list.CurrentItemIndex;
                 return index < _tracks.Count ? (int)index : -1;
             }
         }
 
-        public PlexTrack CurrentTrack => CurrentIndex >= 0 ? _tracks[CurrentIndex] : null;
-        public bool IsPlaying => _player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing;
-        public double PositionSec => _player.PlaybackSession.Position.TotalSeconds;
+        public PlexTrack CurrentTrack
+        {
+            get { int i = CurrentIndex; return i >= 0 && i < _tracks.Count ? _tracks[i] : null; }
+        }
+
+        public bool IsPlaying => _own ? _ownPlaying : _player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing;
+
+        public double PositionSec
+        {
+            get
+            {
+                if (!_own) return _player.PlaybackSession.Position.TotalSeconds;
+                var engine = _engine;
+                if (engine != null) return engine.PositionSec;
+                if (_viaMediaPlayer) return _player.PlaybackSession.Position.TotalSeconds;
+                return Math.Max(0, _resumeAt);
+            }
+        }
+
+        private bool HasQueue => _own ? _tracks.Count > 0 : _list != null;
 
         /// <summary>Replaces the queue and starts playing at <paramref name="startIndex"/>.</summary>
         public void Play(IList<PlexTrack> tracks, int startIndex, Func<PlexTrack, Uri> streamUri, Func<string, string> resolveImage)
@@ -54,7 +131,25 @@ namespace PlxFlow.Services
             Clear();
             if (tracks.Count == 0) return;
             _resolveImage = resolveImage;
+            _streamUri = streamUri;
+            int start = Math.Max(0, Math.Min(startIndex, tracks.Count - 1));
 
+            if (ExclusiveOutput.Enabled && ExclusiveOutput.Allowed)
+            {
+                lock (_gate)
+                {
+                    _own = true;
+                    _player.CommandManager.IsEnabled = false;   // the lock-screen controls are driven from here
+                    _tracks.AddRange(tracks);
+                    _order = Enumerable.Range(0, tracks.Count).ToList();
+                    _ownShuffle = false;
+                    _at = start;
+                    StartCurrent(0);
+                }
+                return;
+            }
+
+            _player.CommandManager.IsEnabled = true;
             var list = new MediaPlaybackList
             {
                 AutoRepeatEnabled = _repeat == "all",
@@ -62,7 +157,7 @@ namespace PlxFlow.Services
             };
             foreach (var track in tracks) list.Items.Add(ToItem(track, streamUri));
             _tracks.AddRange(tracks);
-            list.StartingItem = list.Items[Math.Max(0, Math.Min(startIndex, tracks.Count - 1))];
+            list.StartingItem = list.Items[start];
             list.CurrentItemChanged += List_CurrentItemChanged;
             list.ItemFailed += (s, e) => StateChanged?.Invoke();
 
@@ -75,13 +170,24 @@ namespace PlxFlow.Services
         /// <summary>Adds tracks to the end of the queue; with nothing queued it starts playing them.</summary>
         public void Append(IList<PlexTrack> tracks, Func<PlexTrack, Uri> streamUri, Func<string, string> resolveImage)
         {
-            if (_list == null)
+            if (!HasQueue)
             {
                 Play(tracks, 0, streamUri, resolveImage);
                 return;
             }
-            foreach (var track in tracks) _list.Items.Add(ToItem(track, streamUri));
-            _tracks.AddRange(tracks);
+            if (_own)
+            {
+                lock (_gate)
+                {
+                    _order.AddRange(Enumerable.Range(_tracks.Count, tracks.Count));
+                    _tracks.AddRange(tracks);
+                }
+            }
+            else
+            {
+                foreach (var track in tracks) _list.Items.Add(ToItem(track, streamUri));
+                _tracks.AddRange(tracks);
+            }
             StateChanged?.Invoke();
         }
 
@@ -114,8 +220,134 @@ namespace PlxFlow.Services
             StateChanged?.Invoke();
         }
 
+        // ------------------------------------------ The exclusive-output queue
+
+        /// <summary>Opens the current track, exclusively when it can be. Call with <see cref="_gate"/> held.</summary>
+        private void StartCurrent(double atSeconds)
+        {
+            CloseOutputs();
+            var track = CurrentTrack;
+            if (track == null) return;
+            _ownPlaying = true;
+
+            // Converted tracks arrive as FLAC too.
+            if ((track.Container == "flac" || track.NeedsConversion) && !_notExclusive.Contains(track.RatingKey))
+            {
+                var engine = new ExclusiveOutput();
+                _engine = engine;
+                engine.Changed += () => StateChanged?.Invoke();
+                engine.Finished += outcome => OnUi(() => EngineFinished(engine, outcome));
+                engine.Start(_streamUri(track), atSeconds);
+            }
+            else
+            {
+                _viaMediaPlayer = true;
+                _player.Source = MediaSource.CreateFromUri(_streamUri(track));
+                if (atSeconds > 0) _player.PlaybackSession.Position = TimeSpan.FromSeconds(atSeconds);
+                _player.Play();
+            }
+            UpdateSystemControls();
+            StateChanged?.Invoke();
+        }
+
+        private void CloseOutputs()
+        {
+            _engine?.Dispose();
+            _engine = null;
+            if (_viaMediaPlayer)
+            {
+                _player.Pause();
+                _player.Source = null;
+                _viaMediaPlayer = false;
+            }
+            _resumeAt = -1;
+        }
+
+        private void EngineFinished(ExclusiveOutput engine, ExclusiveOutput.Outcome outcome)
+        {
+            lock (_gate)
+            {
+                if (engine != _engine) return;
+                if (outcome == ExclusiveOutput.Outcome.Ended)
+                {
+                    Advance(true);
+                }
+                else if (outcome == ExclusiveOutput.Outcome.CouldNotStart)
+                {
+                    // Not a format the device takes, or the device is busy: this track goes through Windows.
+                    _lastOutputError = engine.Error;
+                    var track = CurrentTrack;
+                    if (track != null) _notExclusive.Add(track.RatingKey);
+                    StartCurrent(0);
+                }
+                else
+                {
+                    // The device went away mid-track, as when a DAC is unplugged: stop there.
+                    _lastOutputError = engine.Error;
+                    double position = engine.PositionSec;
+                    CloseOutputs();
+                    _resumeAt = position;
+                    _ownPlaying = false;
+                    UpdateSystemControls();
+                    StateChanged?.Invoke();
+                }
+            }
+        }
+
+        /// <param name="ended">True when the track ran out, false when the user asked for the next one.</param>
+        private void Advance(bool ended)
+        {
+            if (ended && _repeat == "one") { StartCurrent(0); return; }
+            if (_at + 1 < _order.Count) { _at++; StartCurrent(0); return; }
+            if (!ended || _repeat == "all") { _at = 0; StartCurrent(0); return; }
+
+            // The end of the queue: stay on the last track, stopped.
+            CloseOutputs();
+            _resumeAt = 0;
+            _ownPlaying = false;
+            UpdateSystemControls();
+            StateChanged?.Invoke();
+        }
+
+        /// <summary>What the lock screen and the media keys show while the queue is run from here.</summary>
+        private void UpdateSystemControls()
+        {
+            try
+            {
+                var controls = _player.SystemMediaTransportControls;
+                var track = CurrentTrack;
+                controls.IsEnabled = track != null;
+                if (track == null) return;
+                controls.IsPlayEnabled = controls.IsPauseEnabled = controls.IsNextEnabled = controls.IsPreviousEnabled = true;
+                controls.PlaybackStatus = _ownPlaying ? MediaPlaybackStatus.Playing : MediaPlaybackStatus.Paused;
+                var display = controls.DisplayUpdater;
+                display.Type = MediaPlaybackType.Music;
+                display.MusicProperties.Title = track.Title;
+                display.MusicProperties.Artist = track.Artist;
+                display.MusicProperties.AlbumTitle = track.Album;
+                string art = _resolveImage(track.Thumb);
+                display.Thumbnail = art.Length > 0 ? RandomAccessStreamReference.CreateFromUri(new Uri(art)) : null;
+                display.Update();
+            }
+            catch { }
+        }
+
+        // ------------------------------------------------------------ Controls
+
         public void Clear()
         {
+            lock (_gate)
+            {
+                if (_own)
+                {
+                    CloseOutputs();
+                    _own = false;
+                    _ownPlaying = false;
+                    _order = new List<int>();
+                    _at = -1;
+                    try { _player.SystemMediaTransportControls.IsEnabled = false; } catch { }
+                }
+            }
             _player.Pause();
             _player.Source = null;
             if (_list != null) _list.CurrentItemChanged -= List_CurrentItemChanged;
@@ -126,39 +358,162 @@ namespace PlxFlow.Services
 
         public void PlayPause()
         {
-            if (_list == null) return;
+            if (!HasQueue) return;
+            if (_own)
+            {
+                lock (_gate)
+                {
+                    if (_ownPlaying)
+                    {
+                        _engine?.Pause();
+                        if (_viaMediaPlayer) _player.Pause();
+                        _ownPlaying = false;
+                    }
+                    else if (_engine != null) { _engine.Resume(); _ownPlaying = true; }
+                    else if (_viaMediaPlayer) { _player.Play(); _ownPlaying = true; }
+                    else StartCurrent(Math.Max(0, _resumeAt));
+                    UpdateSystemControls();
+                }
+                StateChanged?.Invoke();
+                return;
+            }
             if (IsPlaying) _player.Pause();
             else _player.Play();
         }
 
         public void Next()
         {
+            if (_own) { lock (_gate) if (_tracks.Count > 0) Advance(false); return; }
             _list?.MoveNext();
         }
 
         /// <summary>Restarts the track when more than a few seconds in, otherwise goes to the previous one.</summary>
         public void Previous()
         {
-            if (_list == null) return;
-            if (PositionSec > 4) Seek(0);
-            else _list.MovePrevious();
+            if (!HasQueue) return;
+            if (PositionSec > 4) { Seek(0); return; }
+            if (_own)
+            {
+                lock (_gate)
+                {
+                    if (_at > 0) { _at--; StartCurrent(0); }
+                    else Seek(0);
+                }
+                return;
+            }
+            _list.MovePrevious();
         }
 
         public void JumpTo(int index)
         {
-            if (_list == null || index < 0 || index >= _tracks.Count) return;
+            if (!HasQueue || index < 0 || index >= _tracks.Count) return;
+            if (_own)
+            {
+                lock (_gate)
+                {
+                    int at = _order.IndexOf(index);
+                    if (at < 0) return;
+                    _at = at;
+                    StartCurrent(0);
+                }
+                return;
+            }
             _list.MoveTo((uint)index);
             _player.Play();
         }
 
+        /// <summary>
+        /// Releases the output stream, lets the device go idle, then restarts the current track so the audio
+        /// engine re-reads a newly written device format. This is how a format change is applied on the phone
+        /// without unplugging the device — a fresh stream after an idle gap picks up the stored format.
+        /// Returns false when nothing is playing to restart.
+        /// </summary>
+        public async Task<bool> ReapplyFormatAsync(int idleGapMs = 1500)
+        {
+            if (_own || _list == null) return false;      // exclusive path is not used on the phone
+            int index;
+            double position;
+            lock (_gate)
+            {
+                index = (int)_list.CurrentItemIndex;
+                position = _player.PlaybackSession.Position.TotalSeconds;
+                _player.Pause();
+                _player.Source = null;                    // drop the stream so the device deactivates
+            }
+            await Task.Delay(idleGapMs);
+            lock (_gate)
+            {
+                if (_list == null) return false;
+                _player.Source = _list;
+                if (index >= 0 && index < _list.Items.Count) _list.MoveTo((uint)index);
+                _player.Play();
+            }
+            // Seek back to where it was, once the restarted item is open enough to accept it.
+            var track = CurrentTrack;
+            bool canSeek = !(track != null && track.NeedsConversion && DownloadStore.Instance.LocalFile(track.RatingKey) == null);
+            if (canSeek && position > 1)
+            {
+                await Task.Delay(400);
+                lock (_gate) { try { _player.PlaybackSession.Position = TimeSpan.FromSeconds(position); } catch { } }
+            }
+            StateChanged?.Invoke();
+            return true;
+        }
+
         public void Seek(double seconds)
         {
-            if (_list != null) _player.PlaybackSession.Position = TimeSpan.FromSeconds(Math.Max(0, seconds));
+            if (!HasQueue) return;
+            seconds = Math.Max(0, seconds);
+            if (_own)
+            {
+                lock (_gate)
+                {
+                    if (_engine != null) _engine.Seek(seconds);
+                    else if (_viaMediaPlayer) SeekPlayer(seconds);
+                    else _resumeAt = seconds;
+                }
+                StateChanged?.Invoke();
+                return;
+            }
+            SeekPlayer(seconds);
+        }
+
+        /// <summary>
+        /// A converted track comes from the server as an endless stream with no positions in it. The media player
+        /// claims it can seek one, then starts the track over, so the request is dropped instead.
+        /// </summary>
+        private void SeekPlayer(double seconds)
+        {
+            var track = CurrentTrack;
+            if (track != null && track.NeedsConversion && DownloadStore.Instance.LocalFile(track.RatingKey) == null) return;
+            _player.PlaybackSession.Position = TimeSpan.FromSeconds(seconds);
         }
 
         public void SetShuffle(bool enabled)
         {
-            if (_list != null) _list.ShuffleEnabled = enabled;
+            if (_own)
+            {
+                lock (_gate)
+                {
+                    int current = _at >= 0 && _at < _order.Count ? _order[_at] : -1;
+                    _ownShuffle = enabled;
+                    var rest = Enumerable.Range(0, _tracks.Count).Where(i => i != current).ToList();
+                    if (enabled)
+                    {
+                        var random = new Random();
+                        rest = rest.OrderBy(i => random.Next()).ToList();
+                        // The playing track stays first; the others follow in a new order.
+                        _order = current >= 0 ? new[] { current }.Concat(rest).ToList() : rest;
+                        _at = current >= 0 ? 0 : -1;
+                    }
+                    else
+                    {
+                        _order = Enumerable.Range(0, _tracks.Count).ToList();
+                        _at = current;
+                    }
+                }
+            }
+            else if (_list != null) _list.ShuffleEnabled = enabled;
             StateChanged?.Invoke();
         }
 
@@ -177,13 +532,17 @@ namespace PlxFlow.Services
             var player = new Player
             {
                 RepeatMode = _repeat,
-                ShuffleEnabled = _list?.ShuffleEnabled ?? false
+                ShuffleEnabled = _own ? _ownShuffle : _list?.ShuffleEnabled ?? false
             };
             if (track == null) return player;
 
-            player.IsPlaying = session.PlaybackState == MediaPlaybackState.Playing
-                || session.PlaybackState == MediaPlaybackState.Opening
-                || session.PlaybackState == MediaPlaybackState.Buffering;
+            var engine = _engine;
+            if (_own)
+                player.IsPlaying = _ownPlaying;
+            else
+                player.IsPlaying = session.PlaybackState == MediaPlaybackState.Playing
+                    || session.PlaybackState == MediaPlaybackState.Opening
+                    || session.PlaybackState == MediaPlaybackState.Buffering;
             player.State = player.IsPlaying ? "playing" : "paused";
             player.Title = track.Title;
             player.Artist = track.Artist;
@@ -191,11 +550,19 @@ namespace PlxFlow.Services
             player.ImageUrl = _resolveImage(track.Thumb);
             player.Uri = track.RatingKey;
             player.Format = track.Container == "dca" ? "DTS" : track.Container.ToUpperInvariant();
+            if (track.Quality.Length > 0) player.Format += " · " + track.Quality;
+            if (track.SampleRate == 0 && _qualityAsked != track)
+            {
+                _qualityAsked = track;
+                var ignored = LoadQualityAsync(track);
+            }
             player.Converted = track.NeedsConversion;
             player.Downloaded = track.Downloaded;
-            player.ElapsedTime = session.Position.TotalSeconds;
-            double natural = session.NaturalDuration.TotalSeconds;
+            player.ElapsedTime = PositionSec;
+            double natural = engine != null ? engine.DurationSec : _own && !_viaMediaPlayer ? 0 : session.NaturalDuration.TotalSeconds;
             player.Duration = natural > 0 ? natural : track.DurationSec;
+            if (engine != null && engine.FormatText.Length > 0) player.ExclusiveFormat = engine.FormatText;
+            else if (_own && _notExclusive.Contains(track.RatingKey)) player.ExclusiveNote = _lastOutputError;
             return player;
         }
     }

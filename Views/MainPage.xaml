@@ -5,31 +5,31 @@
     xmlns:local="using:PlxFlow.Views"
     Background="#000000">
 
-    <Page.Resources>
-        <DataTemplate x:Key="MediaRowTemplate">
-                            <Border BorderBrush="#1F1F1F" BorderThickness="0,0,0,1" Padding="0,8">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="52"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <Border Grid.Column="0" Width="3" HorizontalAlignment="Left" Margin="-12,-8,0,-8" Background="{StaticResource AccentBrush}" Visibility="{Binding CurrentVisibility}"/>
-                                    <Border Grid.Column="0" Width="48" Height="48" CornerRadius="2" Background="#161616">
-                                        <Grid>
-                                            <FontIcon Glyph="&#xE8D6;" FontFamily="Segoe MDL2 Assets" FontSize="20" Foreground="#3A3A3A" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                            <Image Source="{Binding ResolvedImageUrl}" Stretch="UniformToFill"/>
-                                        </Grid>
-                                    </Border>
-                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="12,0,8,0">
-                                        <TextBlock Text="{Binding Title}" FontSize="15" FontWeight="SemiBold" Foreground="#F2F2F2" TextTrimming="CharacterEllipsis"/>
-                                        <TextBlock Text="{Binding Subtitle}" FontSize="12" Foreground="#A0A0A0" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding Detail}" FontSize="12" Foreground="#6E6E6E" HorizontalAlignment="Right"/>
-                                    </StackPanel>
+    <Page.Resources>
+        <DataTemplate x:Key="MediaRowTemplate">
+                            <Border BorderBrush="#1F1F1F" BorderThickness="0,0,0,1" Padding="0,8">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="52"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Width="3" HorizontalAlignment="Left" Margin="-12,-8,0,-8" Background="{StaticResource AccentBrush}" Visibility="{Binding CurrentVisibility}"/>
+                                    <Border Grid.Column="0" Width="48" Height="48" CornerRadius="2" Background="#161616">
+                                        <Grid>
+                                            <FontIcon Glyph="&#xE8D6;" FontFamily="Segoe MDL2 Assets" FontSize="20" Foreground="#3A3A3A" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            <Image Source="{Binding ResolvedImageUrl}" Stretch="UniformToFill"/>
+                                        </Grid>
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="12,0,8,0">
+                                        <TextBlock Text="{Binding Title}" FontSize="15" FontWeight="SemiBold" Foreground="#F2F2F2" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="{Binding Subtitle}" FontSize="12" Foreground="#A0A0A0" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Detail}" FontSize="12" Foreground="#6E6E6E" HorizontalAlignment="Right"/>
+                                    </StackPanel>
                                 <Button Grid.Column="3" Click="RowQueue_Click" Visibility="{Binding QueueVisibility}" Background="Transparent" BorderThickness="0"
                                             Width="40" Height="40" Padding="0" Margin="4,0,-8,0" VerticalAlignment="Center">
                                         <FontIcon Glyph="&#xE710;" FontFamily="Segoe MDL2 Assets" FontSize="16" Foreground="#A0A0A0"/>
@@ -37,28 +37,28 @@
                                     <Button Grid.Column="4" Click="RowDownload_Click" Visibility="{Binding DownloadVisibility}" Background="Transparent" BorderThickness="0"
                                             Width="40" Height="40" Padding="0" Margin="4,0,-8,0" VerticalAlignment="Center">
                                         <FontIcon Glyph="{Binding DownloadGlyph}" FontFamily="Segoe MDL2 Assets" FontSize="16" Foreground="{Binding DownloadBrush}"/>
-                                    </Button>
-                                </Grid>
-                            </Border>
-                        </DataTemplate>
-        <DataTemplate x:Key="TrackRowTemplate">
-                            <Border BorderBrush="#1F1F1F" BorderThickness="0,0,0,1" Padding="0,8">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="28"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0" Text="{Binding TrackNumText}" FontSize="13" Foreground="#6E6E6E" VerticalAlignment="Center"/>
-                                    <StackPanel Grid.Column="1" Margin="4,0,8,0">
-                                        <TextBlock Text="{Binding Title}" FontSize="15" FontWeight="SemiBold" Foreground="#F2F2F2" TextTrimming="CharacterEllipsis"/>
-                                        <TextBlock Text="{Binding Subtitle}" FontSize="12" Foreground="#A0A0A0" TextTrimming="CharacterEllipsis"/>
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding Detail}" FontSize="12" Foreground="#6E6E6E" HorizontalAlignment="Right"/>
-                                    </StackPanel>
+                                    </Button>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+        <DataTemplate x:Key="TrackRowTemplate">
+                            <Border BorderBrush="#1F1F1F" BorderThickness="0,0,0,1" Padding="0,8">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="28"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="{Binding TrackNumText}" FontSize="13" Foreground="#6E6E6E" VerticalAlignment="Center"/>
+                                    <StackPanel Grid.Column="1" Margin="4,0,8,0">
+                                        <TextBlock Text="{Binding Title}" FontSize="15" FontWeight="SemiBold" Foreground="#F2F2F2" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="{Binding Subtitle}" FontSize="12" Foreground="#A0A0A0" TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Detail}" FontSize="12" Foreground="#6E6E6E" HorizontalAlignment="Right"/>
+                                    </StackPanel>
                                 <Button Grid.Column="3" Click="RowQueue_Click" Visibility="{Binding QueueVisibility}" Background="Transparent" BorderThickness="0"
                                             Width="40" Height="40" Padding="0" Margin="4,0,-8,0" VerticalAlignment="Center">
                                         <FontIcon Glyph="&#xE710;" FontFamily="Segoe MDL2 Assets" FontSize="16" Foreground="#A0A0A0"/>
@@ -66,12 +66,12 @@
                                     <Button Grid.Column="4" Click="RowDownload_Click" Visibility="{Binding DownloadVisibility}" Background="Transparent" BorderThickness="0"
                                             Width="40" Height="40" Padding="0" Margin="4,0,-8,0" VerticalAlignment="Center">
                                         <FontIcon Glyph="{Binding DownloadGlyph}" FontFamily="Segoe MDL2 Assets" FontSize="16" Foreground="{Binding DownloadBrush}"/>
-                                    </Button>
-                                </Grid>
-                            </Border>
-                        </DataTemplate>
-    </Page.Resources>
-
+                                    </Button>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+    </Page.Resources>
+
     <Grid x:Name="RootGrid" Background="#000000">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -147,6 +147,9 @@
                             <!-- Signal path: codec and where it plays -->
                             <TextBlock x:Name="TvCodecBadge" Text="" FontSize="12" Foreground="#6E6E6E"
                                        HorizontalAlignment="Center" TextAlignment="Center" Margin="0,8,0,0"/>
+                            <!-- Where the sound goes, and in what format -->
+                            <TextBlock x:Name="TvOutputBadge" Text="" FontSize="12" Foreground="#6E6E6E"
+                                       TextTrimming="CharacterEllipsis" HorizontalAlignment="Center" TextAlignment="Center" Margin="0,2,0,0"/>
                         </StackPanel>
 
                         <!-- Progress Scrubber -->
@@ -567,6 +570,19 @@
                         <TextBlock x:Name="TvSettingsServer" Text="" FontSize="15" Foreground="#F2F2F2"/>
                         <TextBlock x:Name="TvSettingsConnection" Text="" FontSize="12" Foreground="#6E6E6E" TextWrapping="Wrap" Margin="0,2,0,16"/>
 
+                        <StackPanel x:Name="PanelExclusive" Visibility="Collapsed" Margin="0,0,0,16">
+                            <ToggleSwitch x:Name="ToggleExclusive" Header="Exclusive audio output" IsOn="False" Foreground="#F2F2F2" Toggled="ToggleExclusive_Toggled"/>
+                            <TextBlock Text="FLAC goes to the sound device untouched, at the file's own sample rate and bit depth. While music plays, other sounds are silent on that device. Applies from the next album or song you start."
+                                       FontSize="12" Foreground="#6E6E6E" TextWrapping="Wrap"/>
+                        </StackPanel>
+
+                        <StackPanel x:Name="PanelDacFormat" Visibility="Collapsed" Margin="0,0,0,16">
+                            <TextBlock Text="Hi-res output format" FontSize="15" FontWeight="SemiBold" Foreground="#F2F2F2"/>
+                            <TextBlock x:Name="TvDacCurrent" FontSize="12" Foreground="#A0A0A0" TextWrapping="Wrap" Margin="0,2,0,6"/>
+                            <Button x:Name="BtnDacFormat" Content="Change output format" Click="BtnDacFormat_Click" Foreground="#F2F2F2"/>
+                            <TextBlock Text="Sets the bit depth and sample rate sent to a USB DAC. The change takes effect after you unplug the DAC and plug it back in. Interop-unlocked phones only."
+                                       FontSize="12" Foreground="#6E6E6E" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                        </StackPanel>
                         <ToggleSwitch x:Name="ToggleWireGuard" Header="WireGuard tunnel" IsOn="False" Foreground="#F2F2F2"
                                       Margin="0,0,0,8" Toggled="ToggleWireGuard_Toggled"/>
                         <StackPanel x:Name="PanelSettingsWg" Visibility="Collapsed" Margin="0,0,0,8">

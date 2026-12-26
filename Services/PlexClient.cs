@@ -460,6 +460,26 @@ namespace PlxFlow.Services
             });
         }
 
+        /// <summary>
+        /// Fills in a track's sample rate and bit depth, which the server leaves out of lists and
+        /// only gives when asked about that one track. Once per track; quietly nothing when offline.
+        /// </summary>
+        public async Task LoadQualityAsync(PlexTrack track)
+        {
+            if (track == null || track.SampleRate > 0 || !IsConnected) return;
+            try
+            {
+                var meta = Json.Objects(await GetAsync("/library/metadata/" + track.RatingKey), "Metadata").FirstOrDefault();
+                var part = Json.Objects(Json.Objects(meta, "Media").FirstOrDefault(), "Part").FirstOrDefault();
+                var audio = Json.Objects(part, "Stream").FirstOrDefault(s => Json.Int(s, "streamType") == 2);
+                if (audio == null) return;
+                track.SampleRate = Json.Int(audio, "samplingRate");
+                track.BitDepth = Json.Int(audio, "bitDepth");
+                if (track.Bitrate == 0) track.Bitrate = Json.Int(audio, "bitrate");
+            }
+            catch { }
+        }
+
         private static PlexTrack ToTrack(JsonObject meta)
         {
             var media = Json.Objects(meta, "Media").FirstOrDefault();
@@ -476,6 +496,7 @@ namespace PlxFlow.Services
                 TrackNumber = Json.Int(meta, "index"),
                 PartKey = Json.Str(Json.Objects(media, "Part").FirstOrDefault(), "key"),
                 Container = Json.Str(media, "audioCodec"),
+                Bitrate = Json.Int(media, "bitrate"),
                 Downloaded = DownloadStore.Instance.LocalFile(key) != null
             };
         }
@@ -507,24 +528,32 @@ namespace PlxFlow.Services
         public Uri DownloadSource(JsonObject meta, out string extension)
         {
             var track = ToTrack(meta);
-            extension = track.NeedsConversion ? "mp3" : new string(track.PartKey.Substring(track.PartKey.LastIndexOf('.') + 1).Where(char.IsLetterOrDigit).ToArray());
+            extension = track.NeedsConversion ? "flac" : new string(track.PartKey.Substring(track.PartKey.LastIndexOf('.') + 1).Where(char.IsLetterOrDigit).ToArray());
             if (extension.Length == 0 || extension.Length > 5) extension = track.Container;
             return RemoteStreamUri(track);
         }
 
         private Uri StreamUri(PlexTrack track) => DownloadStore.Instance.LocalFile(track.RatingKey) ?? RemoteStreamUri(track);
 
-        private Uri RemoteStreamUri(PlexTrack track) => new Uri(WireGuard.WireGuardManager.Instance.ProxyUrl(ServerStreamUri(track).AbsoluteUri));
+        private Uri RemoteStreamUri(PlexTrack track)
+        {
+            var wg = WireGuard.WireGuardManager.Instance;
+            string server = ServerStreamUri(track).AbsoluteUri;
+            return new Uri(track.NeedsConversion ? wg.FlacRelayUrl(server) : wg.ProxyUrl(server));
+        }
 
         private Uri ServerStreamUri(PlexTrack track)
         {
             string token = Uri.EscapeDataString(_serverToken);
             if (!track.NeedsConversion) return new Uri($"{_baseUrl}{track.PartKey}?X-Plex-Token={token}");
 
-            const string profile = "add-transcode-target(type=musicProfile&context=streaming&protocol=http&container=mp3&audioCodec=mp3)";
-            return new Uri($"{_baseUrl}/music/:/transcode/universal/start.mp3" +
+            // Lossless, in stereo. The server only makes FLAC as HLS (over plain HTTP it answers with MP3
+            // whatever is asked), so this address is a playlist; HlsFlac turns it back into one .flac stream.
+            const string profile = "add-transcode-target(type=musicProfile&context=streaming&protocol=hls&container=mp4&audioCodec=flac)" +
+                                   "+add-limitation(scope=musicCodec&scopeName=*&type=upperBound&name=audio.channels&value=2)";
+            return new Uri($"{_baseUrl}/music/:/transcode/universal/start.m3u8" +
                            $"?path={Uri.EscapeDataString("/library/metadata/" + track.RatingKey)}&mediaIndex=0&partIndex=0" +
-                           "&protocol=http&directPlay=0&directStream=0&musicBitrate=320&hasMDE=1" +
+                           "&protocol=hls&directPlay=0&directStream=0&audioChannelCount=2&hasMDE=1" +
                            $"&session={Guid.NewGuid()}&X-Plex-Client-Profile-Extra={Uri.EscapeDataString(profile)}" +
                            $"&X-Plex-Client-Identifier={_clientId}&X-Plex-Product=PlxFlow&X-Plex-Platform=Windows&X-Plex-Token={token}");
         }

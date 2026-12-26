@@ -55,9 +55,30 @@ namespace PlxFlow.Models
         /// <summary>Server path of the original audio file, e.g. /library/parts/1/2/file.flac.</summary>
         public string PartKey { get; set; } = "";
         public string Container { get; set; } = "";
+        /// <summary>Of the original file, in kbps; 0 when the server did not say.</summary>
+        public int Bitrate { get; set; }
+        /// <summary>Of the original file. The server only gives these for a single track, so they arrive after playback starts; 0 until then.</summary>
+        public int SampleRate { get; set; }
+        public int BitDepth { get; set; }
+
+        /// <summary>The file's quality in words: "16-bit / 44.1 kHz · 923 kbps", or as much of it as is known.</summary>
+        public string Quality
+        {
+            get
+            {
+                var parts = new System.Collections.Generic.List<string>();
+                double khz = SampleRate / 1000.0;
+                string rate = SampleRate > 0 ? (khz == System.Math.Floor(khz) ? khz.ToString("0") : khz.ToString("0.0")) + " kHz" : "";
+                // A bit depth only means something for lossless formats.
+                if (BitDepth > 0 && Container != "mp3" && Container != "aac") parts.Add(rate.Length > 0 ? $"{BitDepth}-bit / {rate}" : $"{BitDepth}-bit");
+                else if (rate.Length > 0) parts.Add(rate);
+                if (Bitrate > 0) parts.Add(Bitrate + " kbps");
+                return string.Join(" · ", parts);
+            }
+        }
         /// <summary>Plays from the copy kept on the phone.</summary>
         public bool Downloaded { get; set; }
-        /// <summary>Formats the phone cannot decode are converted to MP3 by the server.</summary>
+        /// <summary>Formats the phone cannot decode are converted to FLAC by the server.</summary>
         public bool NeedsConversion => Container != "flac" && Container != "mp3" && Container != "aac" && Container != "alac";
     }
 
@@ -76,6 +97,10 @@ namespace PlxFlow.Models
         public bool Downloaded { get; set; }
         public double ElapsedTime { get; set; }
         public double Duration { get; set; }
+        /// <summary>Set while the track goes straight to the sound device: the format sent, e.g. "24-bit / 96 kHz".</summary>
+        public string ExclusiveFormat { get; set; } = "";
+        /// <summary>Why a track that could have gone straight to the device did not.</summary>
+        public string ExclusiveNote { get; set; } = "";
         public string RepeatMode { get; set; } = "off";
         public bool ShuffleEnabled { get; set; }
     }

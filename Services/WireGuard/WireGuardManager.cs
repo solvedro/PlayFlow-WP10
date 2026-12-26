@@ -275,6 +275,24 @@ namespace PlxFlow.Services.WireGuard
             return port > 0 ? $"http://127.0.0.1:{port}/wg?u={Uri.EscapeDataString(url)}" : url;
         }
 
+        /// <summary>
+        /// A loopback address that plays the server's FLAC conversion (an HLS playlist) as one plain .flac
+        /// stream. Used with or without the tunnel; the pieces are fetched through it when they belong there.
+        /// </summary>
+        public string FlacRelayUrl(string playlistUrl)
+        {
+            int port = EnsureProxy();
+            return port > 0 ? $"http://127.0.0.1:{port}/flac?u={Uri.EscapeDataString(playlistUrl)}" : playlistUrl;
+        }
+
+        private static readonly System.Net.Http.HttpClient DirectHttp = new System.Net.Http.HttpClient();
+
+        private Task<byte[]> FetchForRelayAsync(string url)
+        {
+            bool tunnelled = IsEnabled && url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && ShouldTunnel(new Uri(url).Host);
+            return tunnelled ? HttpGetBytesAsync(url) : DirectHttp.GetByteArrayAsync(url);
+        }
+
         private readonly object _proxyLock = new object();
 
         /// <summary>Starts the proxy on first use. It outlives tunnel restarts, so handed-out URLs stay valid.</summary>
@@ -321,6 +339,12 @@ namespace PlxFlow.Services.WireGuard
                     }
                     var lines = head.ToString().Split(new[] { "\r\n" }, StringSplitOptions.None);
                     var parts = lines[0].Split(' ');
+                    int flac = parts.Length >= 2 ? parts[1].IndexOf("/flac?u=", StringComparison.Ordinal) : -1;
+                    if (flac >= 0)
+                    {
+                        await Audio.HlsFlac.ServeAsync(Uri.UnescapeDataString(parts[1].Substring(flac + 8)), ns, parts[0] == "HEAD", FetchForRelayAsync);
+                        return;
+                    }
                     int mark = parts.Length >= 2 ? parts[1].IndexOf("/wg?u=", StringComparison.Ordinal) : -1;
                     if (mark < 0) return;
                     string targetUrl = Uri.UnescapeDataString(parts[1].Substring(mark + 6));
