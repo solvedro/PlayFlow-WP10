@@ -9,7 +9,9 @@ PlxFlow is an unofficial, independent client. It is not affiliated with, endorse
 - Sign-in with a link code: the phone shows four characters, you enter them at `plex.tv/link` on another device. No password is typed into the app.
 - Finds your server by itself and uses the most direct connection that answers: local network, remote, or relay.
 - Albums, artists, songs and playlists with artwork. Search finds albums by title or artist, and songs by title, artist or album.
-- Plays the original file (FLAC, MP3, AAC, ALAC). Formats the phone cannot decode, such as DTS, are converted to MP3 by the server.
+- Plays the original file (FLAC, MP3, AAC, ALAC) at its full bit depth and sample rate. A format the phone cannot decode, such as DTS, is converted to FLAC on the fly, not to lossy MP3.
+- Shows each track's quality — bit depth, sample rate and bitrate — and the output device with the exact format it is receiving.
+- Exclusive, bit-perfect output on the desktop where Windows allows it; the phone plays through the shared mixer (Windows 10 Mobile does not allow exclusive mode). On an interop-unlocked phone, an optional setting matches a USB DAC's output format to the track's native rate.
 - A queue on the phone with shuffle, repeat, seek and background playback with lock-screen controls. The **+** on any song, album, playlist or artist adds it to the end of the queue.
 - Offline downloads: a whole album or playlist, or single songs. Saved music plays from the phone, and when the server is out of reach the library shows what is saved.
 - A built-in WireGuard tunnel, to reach a server at home without a system VPN or Plex remote access.
@@ -37,6 +39,8 @@ Cover flow in landscape, and an album's track list opened from it:
 
 ## Install
 
+### On a Windows 10 Mobile phone (Lumia)
+
 1. On the phone, turn on **Settings → Update & security → For developers → Developer mode**.
 2. Download `PlxFlow_<version>_ARM.zip` from the [releases page](../../releases) and unpack it on a PC.
 3. Connect the phone over USB, unlock it, and install with `WinAppDeployCmd` from the Windows 10 SDK:
@@ -50,7 +54,13 @@ Cover flow in landscape, and an album's track list opened from it:
 
    To upgrade an existing install and keep its sign-in and downloads, use `update -file PlxFlow_<version>_ARM.appx -ip 127.0.0.1` instead.
 
-4. Open PlxFlow, tap sign in, and enter the code it shows at `plex.tv/link`.
+### On a Windows PC (desktop)
+
+1. Download `PlxFlow_<version>_x64.zip` from the [releases page](../../releases) and unpack it.
+2. Right-click `Add-AppDevPackage.ps1` and choose **Run with PowerShell**. It trusts the bundled signing certificate and installs the app with its dependencies. If a script policy blocks it, run `Set-ExecutionPolicy -Scope Process RemoteSigned` in that window first.
+3. PlxFlow then appears in the Start menu. On the desktop it uses exclusive, bit-perfect output where Windows allows it.
+
+Then open PlxFlow, tap sign in, and enter the code it shows at `plex.tv/link`.
 
 ## Downloads
 
@@ -64,6 +74,14 @@ In settings, switch **WireGuard tunnel** on, then paste a config, import a `.con
 
 The tunnel carries plain HTTP, which WireGuard encrypts. A server with **Secure connections** set to **Required** refuses it; the default, **Preferred**, works. Sign-in and server lookup at plex.tv do not use the tunnel.
 
+## Audio output
+
+Lossless and high-resolution files play at their own bit depth and sample rate; they are never re-encoded to MP3. A format the phone cannot decode itself, such as DTS, is converted to FLAC on the fly rather than to lossy MP3. The now-playing screen shows each track's quality and, below it, the output device and the exact format being sent to it.
+
+On the **desktop**, where the OS permits it, PlxFlow opens the output device in exclusive mode and sends audio to it bit-perfect, at the file's own format, bypassing the system mixer. Windows 10 Mobile refuses exclusive mode — so that ringtones and navigation can always mix in — so the phone plays through the shared mixer.
+
+On an **interop-unlocked phone**, a USB DAC can still be run at a track's native rate. In settings, the **output format** panel — and an optional prompt while a track plays — writes the DAC's shared-mode format to match the track, then restarts playback briefly so the change takes effect, with no need to unplug the DAC. On a normal phone this panel does not appear.
+
 ## Build
 
 Requirements: Visual Studio 2022 Build Tools with the UWP workload and the Windows 10 SDK 10.0.15063.
@@ -75,6 +93,11 @@ build.cmd                 :: Release|ARM package into AppPackages\
 build_x64.cmd             :: Debug|x64, quick compile check on the desktop
 deploy.cmd                :: update or install on a phone attached over USB
 ```
+
+A desktop (x64) release package is built with
+`MSBuild PlxFlow.csproj /t:Restore;Rebuild /p:Configuration=Release;Platform=x64;AppxPackageDir=AppPackages\`.
+
+The native registry helper used by the USB DAC format feature is built from `native/regshim.c` (see `native/build.cmd`) into `regshim.dll`, which ships only in the ARM package.
 
 The version is in `Package.appxmanifest` and repeated in the package paths in `deploy.cmd`; change both together.
 
@@ -92,7 +115,6 @@ A personal project at an early version. Known gaps:
 
 - The queue cannot be cleared from the interface, and additions always go to the end (no "play next").
 - An album whose songs were removed one by one shows as incomplete and cannot be completed again in one tap.
-- Formats the phone cannot decode are converted by the server to 320 kbps MP3.
 - Only the first music library of the first server on the account is used.
 
 ## Licence
