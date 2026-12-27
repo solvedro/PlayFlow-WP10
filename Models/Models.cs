@@ -151,6 +151,12 @@ namespace PlxFlow.Models
         }
         /// <summary>Everything but a queue row can be added to the queue.</summary>
         public Visibility QueueVisibility => Kind == "queue" ? Visibility.Collapsed : Visibility.Visible;
+
+        /// <summary>A section heading ("header") or the quiet line under one ("note"), not a playable row.</summary>
+        public bool IsHeading => Kind == "header" || Kind == "note";
+        public double HeadingSize => Kind == "note" ? 12 : 13;
+        public Brush HeadingBrush => new SolidColorBrush(Kind == "note" ? Color.FromArgb(255, 110, 110, 110) : Color.FromArgb(255, 160, 160, 160));
+        public Thickness HeadingMargin => Kind == "note" ? new Thickness(0, 4, 0, 8) : new Thickness(0, 20, 0, 8);
         public Visibility DownloadVisibility => Kind == "track" || Kind == "queue" ? Visibility.Visible : Visibility.Collapsed;
         // Segoe MDL2: Download, Sync, CheckMark.
         public string DownloadGlyph => _downloadState == "done" ? "\uE73E" : _downloadState == "pending" ? "\uE895" : "\uE896";

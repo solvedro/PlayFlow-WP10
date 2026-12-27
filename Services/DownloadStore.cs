@@ -177,7 +177,7 @@ namespace PlxFlow.Services
             {
                 return byTitle(_groups.Keys
                     .Select(g => _groups.GetNamedObject(g).GetNamedObject("meta"))
-                    .Where(meta => Json.Str(meta, "type") == "playlist"));
+                    .Where(meta => Json.Str(meta, "type") == "playlist" && !LocalPlaylists.IsLocal(Json.Str(meta, "ratingKey"))));
             }
 
             match = Regex.Match(path, @"^/playlists/(\d+)/items");
@@ -251,6 +251,8 @@ namespace PlxFlow.Services
         /// <param name="groupMeta">The album or playlist in server metadata shape (ratingKey, type, title...).</param>
         public void Add(JsonObject groupMeta, IEnumerable<JsonObject> trackMetas)
         {
+            string groupId = Json.Str(groupMeta, "ratingKey");
+            var before = _groups.ContainsKey(groupId) ? GroupKeys(groupId) : new List<string>();
             var keys = new JsonArray();
             foreach (var meta in trackMetas)
             {
@@ -262,10 +264,14 @@ namespace PlxFlow.Services
                     _tracks.GetNamedObject(key)["state"] = JsonValue.CreateStringValue("pending");
             }
             groupMeta["leafCount"] = JsonValue.CreateStringValue(keys.Count.ToString());
-            _groups[Json.Str(groupMeta, "ratingKey")] = new JsonObject
+            _groups[groupId] = new JsonObject
             {
                 ["meta"] = groupMeta, ["keys"] = keys, ["total"] = JsonValue.CreateNumberValue(keys.Count)
             };
+            // Re-saving a group drops the files of songs it no longer holds, unless another group keeps them.
+            var stillWanted = new HashSet<string>(_groups.Keys.SelectMany(GroupKeys));
+            foreach (string key in before.Where(k => _tracks.ContainsKey(k) && !stillWanted.Contains(k)).ToList())
+                _ = DropTrackFileAsync(key);
             _ = SaveAsync();
             Changed?.Invoke();
             Resume();
@@ -296,6 +302,13 @@ namespace PlxFlow.Services
             if (name.Length > 0 && await _audio.TryGetItemAsync(name) is StorageFile file) await TryDeleteAsync(file);
             await SaveAsync();
             Changed?.Invoke();
+        }
+
+        private async Task DropTrackFileAsync(string key)
+        {
+            string name = Json.Str(_tracks.GetNamedObject(key), "file");
+            _tracks.Remove(key);
+            if (name.Length > 0 && await _audio.TryGetItemAsync(name) is StorageFile file) await TryDeleteAsync(file);
         }
 
         public async Task RemoveAsync(string groupId)

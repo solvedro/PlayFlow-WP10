@@ -2,6 +2,7 @@
 bin/
 obj/
 AppPackages/
+AppPackagesMsil/
 BundleArtifacts/
 .vs/
 *.user

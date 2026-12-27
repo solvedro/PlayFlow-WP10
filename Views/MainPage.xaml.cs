@@ -315,12 +315,28 @@ namespace PlxFlow.Views
         }
 
         /// <summary>The download button on a song's row: saves the song, or removes it again.</summary>
-        private async void RowQueue_Click(object sender, RoutedEventArgs e)
+        private void RowQueue_Click(object sender, RoutedEventArgs e)
         {
             var button = (Button)sender;
-            if (!(button.DataContext is MediaListItem item) || !(button.Content is FontIcon icon)) return;
+            if (!(button.DataContext is MediaListItem item)) return;
+            var menu = new MenuFlyout();
+            var queue = new MenuFlyoutItem { Text = "Add to queue" };
+            queue.Click += (s, a) => Enqueue(button, item, false);
+            var next = new MenuFlyoutItem { Text = "Play next" };
+            next.Click += (s, a) => Enqueue(button, item, true);
+            var playlist = new MenuFlyoutItem { Text = "Add to local playlist" };
+            playlist.Click += async (s, a) => await AddToLocalPlaylistAsync(item);
+            menu.Items.Add(queue);
+            menu.Items.Add(next);
+            menu.Items.Add(playlist);
+            menu.ShowAt(button);
+        }
+
+        private async void Enqueue(Button button, MediaListItem item, bool next)
+        {
+            if (!(button.Content is FontIcon icon)) return;
             button.IsEnabled = false;
-            int added = await _client.EnqueueAsync(item.Uri);
+            int added = await _client.EnqueueAsync(item.Uri, next);
             // A tick for a moment confirms it; nothing changes when the item could not be loaded.
             if (added > 0)
             {
@@ -329,6 +345,118 @@ namespace PlxFlow.Views
                 icon.Glyph = "";
             }
             button.IsEnabled = true;
+        }
+
+        private async Task AddToLocalPlaylistAsync(MediaListItem item)
+        {
+            string id = await PickLocalPlaylistAsync();
+            if (id == null) return;
+            string name = LocalPlaylists.Instance.Name(id);
+            int added = await _client.AddToLocalPlaylistAsync(id, item.Uri);
+            ShowNotice(added == 0 ? $"Already in \u201C{name}\u201D" : added == 1 ? $"Added to \u201C{name}\u201D" : $"Added {added} songs to \u201C{name}\u201D");
+            if (_currentTab == "playlists" && DetailOverlay.Visibility != Visibility.Visible)
+                _ = LoadTabAsync("playlists", TbSearch.Text?.Trim() ?? "");
+            if (_detailTarget != null && _detailTarget.Id == id && DetailOverlay.Visibility == Visibility.Visible)
+                await OpenDetailOverlayAsync(_detailTarget);
+        }
+
+        /// <summary>Asks which local playlist to add to, or for a new one's name; null when cancelled.</summary>
+        private async Task<string> PickLocalPlaylistAsync()
+        {
+            var names = LocalPlaylists.Instance.Names();
+            string chosen = null;
+            var list = new ListView { SelectionMode = ListViewSelectionMode.None, IsItemClickEnabled = true, MaxHeight = 360 };
+            list.Items.Add(new TextBlock { Text = "New playlist\u2026", FontSize = 15, Foreground = (Brush)Application.Current.Resources["AccentBrush"], Tag = "", Margin = new Thickness(0, 8, 0, 8) });
+            foreach (var pair in names)
+                list.Items.Add(new TextBlock { Text = pair.Value, FontSize = 15, Foreground = new SolidColorBrush(Color.FromArgb(255, 242, 242, 242)), Tag = pair.Key, Margin = new Thickness(0, 8, 0, 8), TextTrimming = TextTrimming.CharacterEllipsis });
+            var dialog = new ContentDialog { Title = "Add to local playlist", Content = list, SecondaryButtonText = "Cancel" };
+            list.ItemClick += (s, a) => { chosen = (string)((TextBlock)a.ClickedItem).Tag; dialog.Hide(); };
+            await dialog.ShowAsync();
+            if (chosen == null || chosen.Length > 0) return chosen;
+
+            var box = new TextBox { PlaceholderText = "Name" };
+            var ask = new ContentDialog { Title = "New playlist", Content = box, PrimaryButtonText = "Create", SecondaryButtonText = "Cancel", IsPrimaryButtonEnabled = false };
+            box.TextChanged += (s, a) => ask.IsPrimaryButtonEnabled = box.Text.Trim().Length > 0;
+            box.KeyDown += (s, a) => { if (a.Key == Windows.System.VirtualKey.Enter && box.Text.Trim().Length > 0) { chosen = box.Text.Trim(); ask.Hide(); } };
+            ask.Opened += (s, a) => box.Focus(FocusState.Programmatic);
+            if (await ask.ShowAsync() == ContentDialogResult.Primary) chosen = box.Text.Trim();
+            return string.IsNullOrEmpty(chosen) ? null : LocalPlaylists.Instance.Create(chosen);
+        }
+
+        private int _noticeGeneration;
+
+        private async void ShowNotice(string text)
+        {
+            int gen = ++_noticeGeneration;
+            TvNotice.Text = text;
+            NoticeBar.Visibility = Visibility.Visible;
+            await Task.Delay(2200);
+            if (gen == _noticeGeneration) NoticeBar.Visibility = Visibility.Collapsed;
+        }
+
+        /// <summary>Long press (or right click) on a library row: deletes a local playlist.</summary>
+        private async void Row_RightTapped(object sender, RightTappedRoutedEventArgs e)
+        {
+            if (!((sender as FrameworkElement)?.DataContext is MediaListItem item) || item.Kind != "playlist" || !LocalPlaylists.IsLocal(item.Id)) return;
+            e.Handled = true;
+            bool saved = DownloadStore.Instance.Status(item.Id) != null;
+            string question = $"Delete the playlist \u201C{item.Title}\u201D?" + (saved ? " Its downloads go too, unless something else saved uses them." : " The songs stay in the library.");
+            if (!await ConfirmAsync(question, "Delete")) return;
+            if (saved) await DownloadStore.Instance.RemoveAsync(item.Id);
+            LocalPlaylists.Instance.Delete(item.Id);
+            if (_currentTab == "playlists") _ = LoadTabAsync("playlists", TbSearch.Text?.Trim() ?? "");
+        }
+
+        /// <summary>Long press (or right click) on a song in an open local playlist: takes it out.</summary>
+        private async void DetailRow_RightTapped(object sender, RightTappedRoutedEventArgs e)
+        {
+            var playlist = _detailTarget;
+            if (playlist == null || !LocalPlaylists.IsLocal(playlist.Id) || !((sender as FrameworkElement)?.DataContext is MediaListItem song)) return;
+            e.Handled = true;
+            if (!await ConfirmAsync($"Remove \u201C{song.Title}\u201D from \u201C{playlist.Title}\u201D?", "Remove")) return;
+            LocalPlaylists.Instance.RemoveTrack(playlist.Id, song.Id);
+            _client.KeepLocalPlaylist(playlist.Id);
+            await OpenDetailOverlayAsync(playlist);
+            if (_currentTab == "playlists") _ = LoadTabAsync("playlists", TbSearch.Text?.Trim() ?? "");
+        }
+
+        // ---- Hi-res check ----
+
+        private const string HiresCheckSetting = "hires_check";
+        private static bool HiresCheckOn
+        {
+            get => ApplicationData.Current.LocalSettings.Values[HiresCheckSetting] is bool on && on;
+            set => ApplicationData.Current.LocalSettings.Values[HiresCheckSetting] = value;
+        }
+
+        private void ToggleHiresCheck_Toggled(object sender, RoutedEventArgs e)
+        {
+            HiresCheckOn = ToggleHiresCheck.IsOn;
+            UpdateHiresButton();
+        }
+
+        private void UpdateHiresButton()
+        {
+            BtnHiresCheck.Visibility = HiresCheckOn && PlexPlayer.Instance.CurrentTrack != null ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private async void HiresCheck_Click(object sender, RoutedEventArgs e)
+        {
+            var track = PlexPlayer.Instance.CurrentTrack;
+            if (track == null) return;
+            BtnHiresCheck.IsEnabled = false;
+            TvHiresCheck.Text = "Checking\u2026";
+            string report;
+            try { report = await Services.Audio.HiresCheck.CheckAsync(track.RatingKey); }
+            finally { BtnHiresCheck.IsEnabled = true; TvHiresCheck.Text = "Check hi-res"; }
+            var text = new TextBlock { Text = report, TextWrapping = TextWrapping.Wrap, FontSize = 13, IsTextSelectionEnabled = true };
+            var dialog = new ContentDialog
+            {
+                Title = track.Title,
+                Content = new ScrollViewer { Content = text, MaxHeight = 420, VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
+                PrimaryButtonText = "Close"
+            };
+            await dialog.ShowAsync();
         }
 
         private async void RowDownload_Click(object sender, RoutedEventArgs e)
@@ -418,6 +546,7 @@ namespace PlxFlow.Views
             _exclusiveFormat = hasTrack ? player.ExclusiveFormat : "";
             _exclusiveNote = hasTrack ? player.ExclusiveNote : "";
             UpdateOutputBadge();
+            UpdateHiresButton();
             TvCodecBadge.Text = hasTrack && !string.IsNullOrEmpty(player.Format) ? player.Format + (player.Downloaded ? " · on this phone" : player.Converted ? " · converted to FLAC" : " · original file") : "";
             if (hasTrack) MaybePromptDacFormat();
 
@@ -632,6 +761,8 @@ namespace PlxFlow.Views
             txt.Foreground = b;
         }
 
+        private static MediaListItem Heading(string kind, string title) => new MediaListItem { Kind = kind, Title = title };
+
         private async Task LoadTabAsync(string tab, string query)
         {
             int gen = ++_loadGeneration;
@@ -645,7 +776,17 @@ namespace PlxFlow.Views
                 case "albums": items = await _client.FetchAlbumsAsync(query); break;
                 case "artists": items = await _client.FetchArtistsAsync(query); break;
                 case "songs": items = await _client.FetchTracksAsync(query); break;
-                case "playlists": items = await _client.FetchPlaylistsAsync(query); break;
+                case "playlists":
+                    {
+                        var local = _client.FetchLocalPlaylists(query);
+                        var server = await _client.FetchPlaylistsAsync(query);
+                        bool searching = !string.IsNullOrEmpty(query);
+                        items = new List<MediaListItem> { Heading("header", "Local playlists") };
+                        items.AddRange(local.Count > 0 ? local : new List<MediaListItem> { Heading("note", searching ? "None match" : "None yet. Tap + on a song to start one") });
+                        items.Add(Heading("header", "Server playlists"));
+                        items.AddRange(server.Count > 0 ? server : new List<MediaListItem> { Heading("note", searching ? "None match" : _client.IsConnected ? "None" : "Out of reach") });
+                        break;
+                    }
                 case "queue": items = _client.QueueItems(); break;
                 default: items = new List<MediaListItem>(); break;
             }
@@ -1295,7 +1436,7 @@ namespace PlxFlow.Views
 
         private async void LvMedia_ItemClick(object sender, ItemClickEventArgs e)
         {
-            if (!(e.ClickedItem is MediaListItem item)) return;
+            if (!(e.ClickedItem is MediaListItem item) || item.IsHeading) return;
 
             if (item.Kind == "track")
             {
@@ -1571,6 +1712,7 @@ namespace PlxFlow.Views
             // Only where Windows lets an app take the sound device for itself: a PC, not a phone.
             PanelExclusive.Visibility = Services.Audio.ExclusiveOutput.Allowed ? Visibility.Visible : Visibility.Collapsed;
             ToggleExclusive.IsOn = Services.Audio.ExclusiveOutput.Enabled;
+            ToggleHiresCheck.IsOn = HiresCheckOn;
             UpdateDacPanel();
             var wg = Services.WireGuard.WireGuardManager.Instance;
             ToggleWireGuard.IsOn = wg.IsEnabled;
@@ -1658,5 +1800,13 @@ namespace PlxFlow.Views
             if (seconds < 0) seconds = 0;
             return $"{seconds / 60}:{seconds % 60:D2}";
         }
+    }
+    /// <summary>Headings in the Lists tab get their own look; every other row the usual one.</summary>
+    public sealed class RowTemplateSelector : DataTemplateSelector
+    {
+        public DataTemplate Row { get; set; }
+        public DataTemplate Heading { get; set; }
+        protected override DataTemplate SelectTemplateCore(object item) => item is MediaListItem i && i.IsHeading ? Heading : Row;
+        protected override DataTemplate SelectTemplateCore(object item, DependencyObject container) => SelectTemplateCore(item);
     }
 }

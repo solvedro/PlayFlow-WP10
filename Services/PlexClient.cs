@@ -130,6 +130,7 @@ namespace PlxFlow.Services
         /// <summary>A library listing: from the server, or from the tracks kept on the phone when it cannot be reached.</summary>
         private async Task<JsonObject> LibraryAsync(string path)
         {
+            if (path.StartsWith(LocalPlaylists.PathPrefix)) return LocalPlaylists.Instance.Items(path);
             if (IsConnected)
             {
                 var box = await GetAsync(path);
@@ -330,6 +331,12 @@ namespace PlxFlow.Services
             return ToItems(await LibraryAsync(path), null);
         }
 
+        /// <summary>The playlists kept on this phone.</summary>
+        public List<MediaListItem> FetchLocalPlaylists(string search = null)
+        {
+            return ToItems(LocalPlaylists.Instance.Container(string.IsNullOrWhiteSpace(search) ? null : search.Trim()), null);
+        }
+
         public async Task<List<MediaListItem>> FetchAlbumTracksAsync(string albumId)
         {
             string path = $"/library/metadata/{albumId}/children";
@@ -338,7 +345,7 @@ namespace PlxFlow.Services
 
         public async Task<List<MediaListItem>> FetchPlaylistTracksAsync(string playlistId)
         {
-            string path = $"/playlists/{playlistId}/items";
+            string path = LocalPlaylists.IsLocal(playlistId) ? LocalPlaylists.ItemsPath(playlistId) : $"/playlists/{playlistId}/items";
             return ToItems(await LibraryAsync(path), path);
         }
 
@@ -378,10 +385,11 @@ namespace PlxFlow.Services
                         item.Uri = $"/library/metadata/{id}/allLeaves";
                         break;
                     case "playlist":
-                        item.Subtitle = "Playlist";
+                        bool local = LocalPlaylists.IsLocal(id);
+                        item.Subtitle = local ? "Local playlist" : "Playlist";
                         int count = Json.Int(meta, "leafCount");
                         item.Detail = count == 1 ? "1 track" : $"{count} tracks";
-                        item.Uri = $"/playlists/{id}/items";
+                        item.Uri = local ? LocalPlaylists.ItemsPath(id) : $"/playlists/{id}/items";
                         thumb = Json.Str(meta, "composite");
                         break;
                     default:
@@ -432,15 +440,80 @@ namespace PlxFlow.Services
         /// Adds what <see cref="MediaListItem.Uri"/> points at to the end of the queue: every track of an
         /// album, artist or playlist, or for "path#ratingKey" that one track. Returns how many were added.
         /// </summary>
-        public async Task<int> EnqueueAsync(string uri)
+        public async Task<int> EnqueueAsync(string uri, bool next = false)
         {
-            if (string.IsNullOrEmpty(uri)) return 0;
-            string[] parts = uri.Split('#');
-            var tracks = Json.Objects(await LibraryAsync(parts[0]), "Metadata").Select(ToTrack)
-                .Where(t => t.PartKey.Length > 0 && (parts.Length == 1 || t.RatingKey == parts[1])).ToList();
+            var tracks = (await TrackMetasAsync(uri)).Select(ToTrack).ToList();
             if (tracks.Count > 0)
-                await DispatchUiAsync(() => PlexPlayer.Instance.Append(tracks, StreamUri, ResolveImageUrl));
+                await DispatchUiAsync(() =>
+                {
+                    if (next) PlexPlayer.Instance.InsertNext(tracks, StreamUri, ResolveImageUrl);
+                    else PlexPlayer.Instance.Append(tracks, StreamUri, ResolveImageUrl);
+                });
             return tracks.Count;
+        }
+
+        /// <summary>Adds what <see cref="MediaListItem.Uri"/> points at to a playlist on the phone; returns how many tracks were new to it.</summary>
+        public async Task<int> AddToLocalPlaylistAsync(string playlistId, string uri)
+        {
+            var metas = await TrackMetasAsync(uri);
+            int added = 0;
+            await DispatchUiAsync(() =>
+            {
+                added = LocalPlaylists.Instance.Add(playlistId, metas);
+                if (added > 0) KeepLocalPlaylist(playlistId);
+            });
+            return added;
+        }
+
+        /// <summary>The playable tracks' metadata behind a <see cref="MediaListItem.Uri"/>; "path#ratingKey" is that one track.</summary>
+        private async Task<List<JsonObject>> TrackMetasAsync(string uri)
+        {
+            if (string.IsNullOrEmpty(uri)) return new List<JsonObject>();
+            string[] parts = uri.Split('#');
+            return Json.Objects(await LibraryAsync(parts[0]), "Metadata")
+                .Where(m => ToTrack(m).PartKey.Length > 0 && (parts.Length == 1 || Json.Str(m, "ratingKey") == parts[1])).ToList();
+        }
+
+        /// <summary>
+        /// Brings a downloaded local playlist in line with its songs: new ones download, removed ones
+        /// go unless something else saved keeps them. Nothing when the playlist is not downloaded.
+        /// </summary>
+        public void KeepLocalPlaylist(string playlistId)
+        {
+            if (DownloadStore.Instance.Status(playlistId) == null) return;
+            var metas = LocalPlaylists.Instance.TrackMetas(playlistId);
+            if (metas.Count == 0) { _ = DownloadStore.Instance.RemoveAsync(playlistId); return; }
+            DownloadStore.Instance.Add(LocalGroup(playlistId), metas);
+        }
+
+        private static JsonObject LocalGroup(string playlistId)
+        {
+            var group = new JsonObject();
+            group["ratingKey"] = JsonValue.CreateStringValue(playlistId);
+            group["type"] = JsonValue.CreateStringValue("playlist");
+            group["title"] = JsonValue.CreateStringValue(LocalPlaylists.Instance.Name(playlistId));
+            var row = Json.Objects(LocalPlaylists.Instance.Container(null), "Metadata").FirstOrDefault(m => Json.Str(m, "ratingKey") == playlistId);
+            group["composite"] = JsonValue.CreateStringValue(Json.Str(row, "composite"));
+            return group;
+        }
+
+        /// <summary>The original file of a song, for the hi-res check: the copy on the phone, else the server's.</summary>
+        public async Task<OriginalFile> OriginalFileAsync(string ratingKey)
+        {
+            var meta = Json.Objects(await LibraryAsync("/library/metadata/" + ratingKey), "Metadata").FirstOrDefault();
+            if (meta == null) return null;
+            var track = ToTrack(meta);
+            var local = DownloadStore.Instance.LocalFile(ratingKey);
+            if (local != null && !track.NeedsConversion) return new OriginalFile(local, track.Container);
+            if (string.IsNullOrEmpty(_baseUrl) || track.PartKey.Length == 0) return null;
+            return new OriginalFile(new Uri(WireGuard.WireGuardManager.Instance.ProxyUrl($"{_baseUrl}{track.PartKey}?X-Plex-Token={Uri.EscapeDataString(_serverToken)}")), track.Container);
+        }
+
+        public sealed class OriginalFile
+        {
+            public Uri Uri { get; }
+            public string Codec { get; }
+            public OriginalFile(Uri uri, string codec) { Uri = uri; Codec = codec ?? ""; }
         }
 
         public async Task PlayMediaAsync(string uri, bool shuffle = false)
@@ -502,7 +575,14 @@ namespace PlxFlow.Services
         }
 
         /// <summary>Keeps an album or playlist on the phone. False when its track list could not be read.</summary>
-        public Task<bool> DownloadAsync(MediaListItem item) => KeepAsync(item.Id, item.Kind, item, item.Uri);
+        public Task<bool> DownloadAsync(MediaListItem item)
+        {
+            if (!LocalPlaylists.IsLocal(item.Id)) return KeepAsync(item.Id, item.Kind, item, item.Uri);
+            var metas = LocalPlaylists.Instance.TrackMetas(item.Id);
+            if (metas.Count == 0) return Task.FromResult(false);
+            DownloadStore.Instance.Add(LocalGroup(item.Id), metas);
+            return Task.FromResult(true);
+        }
 
         /// <summary>Keeps one song on the phone.</summary>
         public Task<bool> DownloadTrackAsync(MediaListItem item)

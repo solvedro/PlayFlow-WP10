@@ -105,11 +105,13 @@
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="Models\Models.cs" />
     <Compile Include="Services\DownloadStore.cs" />
+    <Compile Include="Services\LocalPlaylists.cs" />
     <Compile Include="Services\PlexClient.cs" />
     <Compile Include="Services\AudioOutput.cs" />
     <Compile Include="Services\Audio\DacFormat.cs" />
     <Compile Include="Services\Audio\ExclusiveOutput.cs" />
     <Compile Include="Services\Audio\FlacDecoder.cs" />
+    <Compile Include="Services\Audio\HiresCheck.cs" />
     <Compile Include="Services\Audio\HlsFlac.cs" />
     <Compile Include="Services\PlexPlayer.cs" />
     <Compile Include="Services\WireGuard\WireGuardConfig.cs" />

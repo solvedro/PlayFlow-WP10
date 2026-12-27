@@ -191,6 +191,42 @@ namespace PlxFlow.Services
             StateChanged?.Invoke();
         }
 
+        /// <summary>Puts tracks right after the one playing, in the queue as shown and in play order.</summary>
+        public void InsertNext(IList<PlexTrack> tracks, Func<PlexTrack, Uri> streamUri, Func<string, string> resolveImage)
+        {
+            int current = CurrentIndex;
+            if (!HasQueue || current < 0)
+            {
+                Append(tracks, streamUri, resolveImage);
+                return;
+            }
+            int at = current + 1;
+            if (_own)
+            {
+                lock (_gate)
+                {
+                    _tracks.InsertRange(at, tracks);
+                    for (int i = 0; i < _order.Count; i++) if (_order[i] >= at) _order[i] += tracks.Count;
+                    _order.InsertRange(_at + 1, Enumerable.Range(at, tracks.Count));
+                }
+            }
+            else
+            {
+                var items = tracks.Select(t => ToItem(t, streamUri)).ToList();
+                for (int i = 0; i < items.Count; i++) _list.Items.Insert(at + i, items[i]);
+                _tracks.InsertRange(at, tracks);
+                if (_list.ShuffleEnabled)
+                {
+                    // Shuffled play has its own order: the new tracks go right after the current one there too.
+                    var shuffled = _list.ShuffledItems.Where(x => !items.Contains(x)).ToList();
+                    int pos = shuffled.IndexOf(_list.CurrentItem);
+                    shuffled.InsertRange(pos + 1, items);
+                    _list.SetShuffledItems(shuffled);
+                }
+            }
+            StateChanged?.Invoke();
+        }
+
         private MediaPlaybackItem ToItem(PlexTrack track, Func<PlexTrack, Uri> streamUri)
         {
             var item = new MediaPlaybackItem(MediaSource.CreateFromUri(streamUri(track)));

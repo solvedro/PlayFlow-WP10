@@ -7,7 +7,7 @@
 
     <Page.Resources>
         <DataTemplate x:Key="MediaRowTemplate">
-                            <Border BorderBrush="#1F1F1F" BorderThickness="0,0,0,1" Padding="0,8">
+                            <Border BorderBrush="#1F1F1F" BorderThickness="0,0,0,1" Padding="0,8" RightTapped="Row_RightTapped">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="52"/>
@@ -42,7 +42,7 @@
                             </Border>
                         </DataTemplate>
         <DataTemplate x:Key="TrackRowTemplate">
-                            <Border BorderBrush="#1F1F1F" BorderThickness="0,0,0,1" Padding="0,8">
+                            <Border BorderBrush="#1F1F1F" BorderThickness="0,0,0,1" Padding="0,8" RightTapped="DetailRow_RightTapped">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="28"/>
@@ -70,6 +70,12 @@
                                 </Grid>
                             </Border>
                         </DataTemplate>
+        <!-- A section heading, or a quiet note under one, in the Lists tab. -->
+        <DataTemplate x:Key="HeadingTemplate">
+            <TextBlock Text="{Binding Title}" FontSize="{Binding HeadingSize}" Foreground="{Binding HeadingBrush}"
+                       Margin="{Binding HeadingMargin}" TextWrapping="Wrap" IsHitTestVisible="False"/>
+        </DataTemplate>
+        <local:RowTemplateSelector x:Key="MediaRowSelector" Row="{StaticResource MediaRowTemplate}" Heading="{StaticResource HeadingTemplate}"/>
     </Page.Resources>
 
     <Grid x:Name="RootGrid" Background="#000000">
@@ -150,6 +156,13 @@
                             <!-- Where the sound goes, and in what format -->
                             <TextBlock x:Name="TvOutputBadge" Text="" FontSize="12" Foreground="#6E6E6E"
                                        TextTrimming="CharacterEllipsis" HorizontalAlignment="Center" TextAlignment="Center" Margin="0,2,0,0"/>
+                            <Button x:Name="BtnHiresCheck" Click="HiresCheck_Click" Visibility="Collapsed" HorizontalAlignment="Center"
+                                    Margin="0,8,0,0" Padding="12,4" Background="#1F1F1F" BorderThickness="0">
+                                <StackPanel Orientation="Horizontal">
+                                    <FontIcon Glyph="&#xE9D9;" FontFamily="Segoe MDL2 Assets" FontSize="12" Foreground="#A0A0A0" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="TvHiresCheck" Text="Check hi-res" FontSize="12" Foreground="#F2F2F2" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
                         </StackPanel>
 
                         <!-- Progress Scrubber -->
@@ -250,7 +263,7 @@
                 </Grid>
 
                 <!-- Library Items List -->
-                <ListView x:Name="LvMedia" ItemTemplate="{StaticResource MediaRowTemplate}" Grid.Row="1" SelectionMode="None" IsItemClickEnabled="True" ItemClick="LvMedia_ItemClick" MaxWidth="920">
+                <ListView x:Name="LvMedia" ItemTemplateSelector="{StaticResource MediaRowSelector}" Grid.Row="1" SelectionMode="None" IsItemClickEnabled="True" ItemClick="LvMedia_ItemClick" MaxWidth="920">
                     <ListView.ItemContainerStyle>
                         <Style TargetType="ListViewItem">
                             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
@@ -473,6 +486,11 @@
         </Grid>
 
         <!-- MINI PLAYER DOCK -->
+        <Border x:Name="NoticeBar" Grid.Row="1" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="16,0,16,16"
+                Background="#1F1F1F" Padding="16,10" Visibility="Collapsed" IsHitTestVisible="False">
+            <TextBlock x:Name="TvNotice" FontSize="13" Foreground="#F2F2F2" TextWrapping="Wrap"/>
+        </Border>
+
         <Border x:Name="MiniPlayerBar" Grid.Row="2" Background="#111111" Visibility="Collapsed">
             <Grid>
                 <Grid.RowDefinitions>
@@ -579,6 +597,12 @@
                         <StackPanel x:Name="PanelExclusive" Visibility="Collapsed" Margin="0,0,0,16">
                             <ToggleSwitch x:Name="ToggleExclusive" Header="Exclusive audio output" IsOn="False" Foreground="#F2F2F2" Toggled="ToggleExclusive_Toggled"/>
                             <TextBlock Text="FLAC goes to the sound device untouched, at the file's own sample rate and bit depth. While music plays, other sounds are silent on that device. Applies from the next album or song you start."
+                                       FontSize="12" Foreground="#6E6E6E" TextWrapping="Wrap"/>
+                        </StackPanel>
+
+                        <StackPanel Margin="0,0,0,16">
+                            <ToggleSwitch x:Name="ToggleHiresCheck" Header="Hi-res check button" IsOn="False" Foreground="#F2F2F2" Toggled="ToggleHiresCheck_Toggled"/>
+                            <TextBlock Text="Shows a button in Now Playing that tells whether the song's file is genuine hi-res or upsampled from CD or 48 kHz audio."
                                        FontSize="12" Foreground="#6E6E6E" TextWrapping="Wrap"/>
                         </StackPanel>
 
