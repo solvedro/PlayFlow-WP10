@@ -31,6 +31,7 @@ PlxFlow is an unofficial, independent client. It is not affiliated with, endorse
   <img src="docs/screenshots/ldac-settings.png" width="230" alt="LDAC over USB Bluetooth adapter settings">
 </p>
 <p>
+  <img src="docs/screenshots/usb-dac-playing.png" width="230" alt="Playing 24-bit / 96 kHz FLAC on a USB DAC">
   <img src="docs/screenshots/output-format.png" width="230" alt="USB DAC output format picker">
 </p>
 
