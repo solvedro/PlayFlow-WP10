@@ -21,13 +21,17 @@ PlxFlow is an unofficial, independent client. It is not affiliated with, endorse
 ## Screenshots
 
 <p>
-  <img src="docs/screenshots/now-playing.png" width="230" alt="Now playing">
+  <img src="docs/screenshots/now-playing.png" width="230" alt="Now playing with LDAC and hi-res check">
   <img src="docs/screenshots/search.png" width="230" alt="Album search by artist name">
   <img src="docs/screenshots/artist.png" width="230" alt="Artist with albums">
 </p>
 <p>
   <img src="docs/screenshots/playlists.png" width="230" alt="Playlists">
   <img src="docs/screenshots/queue.png" width="230" alt="Queue with the playing track marked">
+  <img src="docs/screenshots/ldac-settings.png" width="230" alt="LDAC over USB Bluetooth adapter settings">
+</p>
+<p>
+  <img src="docs/screenshots/output-format.png" width="230" alt="USB DAC output format picker">
 </p>
 
 Cover flow in landscape, and an album's track list opened from it:
