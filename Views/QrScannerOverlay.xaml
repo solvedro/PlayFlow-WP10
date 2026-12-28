@@ -14,7 +14,7 @@
 
         <!-- Top Controls -->
         <Grid VerticalAlignment="Top" Background="#AA000000" Padding="16,12">
-            <TextBlock Text="Scan WireGuard QR code" FontSize="18" FontWeight="SemiBold" Foreground="#F2F2F2" VerticalAlignment="Center"/>
+            <TextBlock x:Name="TvQrTitle" Text="Scan WireGuard QR code" FontSize="18" FontWeight="SemiBold" Foreground="#F2F2F2" VerticalAlignment="Center"/>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                 <Button x:Name="BtnTorch" Click="Torch_Click" Background="#1F1F1F" BorderThickness="0" Padding="12,8" Margin="0,0,8,0" Visibility="Collapsed">
                     <FontIcon Glyph="&#xE754;" FontFamily="Segoe MDL2 Assets" FontSize="16" Foreground="#F2F2F2"/>

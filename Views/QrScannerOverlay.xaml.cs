@@ -28,6 +28,20 @@ namespace PlxFlow.Views
         private bool _torchOn;
 
         public event Action<string> ConfigScanned;
+
+        /// <summary>
+        /// What to look for: the title shown, a test for the codes to accept, and the message for any other.
+        /// Without one the scanner looks for a WireGuard config.
+        /// </summary>
+        public void LookFor(string title, Func<string, bool> accepts, string otherCode)
+        {
+            TvQrTitle.Text = title;
+            _accepts = accepts;
+            _otherCode = otherCode;
+        }
+
+        private Func<string, bool> _accepts;
+        private string _otherCode;
         public event Action Cancelled;
 
         public QrScannerOverlay()
@@ -110,7 +124,7 @@ namespace PlxFlow.Views
                 }
                 catch { }
 
-                TvQrStatus.Text = "Scanning for WireGuard QR code...";
+                TvQrStatus.Text = _accepts != null ? "Scanning..." : "Scanning for WireGuard QR code...";
                 _scanCts = new CancellationTokenSource();
                 _ = ScanLoopAsync(_scanCts.Token);
             }
@@ -168,6 +182,17 @@ namespace PlxFlow.Views
                         string qrText = await Task.Run(() => WgQrHelper.DecodeQrFromBgra32(buf, w, h), ct);
                         if (!string.IsNullOrWhiteSpace(qrText))
                         {
+                            if (_accepts != null)
+                            {
+                                if (_accepts(qrText))
+                                {
+                                    await StopAsync();
+                                    ConfigScanned?.Invoke(qrText);
+                                    return;
+                                }
+                                TvQrStatus.Text = _otherCode;
+                                continue;
+                            }
                             var cfg = WireGuardConfig.Parse(qrText);
                             if (cfg.IsValid)
                             {

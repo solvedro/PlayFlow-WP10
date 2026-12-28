@@ -15,6 +15,7 @@
                                         <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <Border Grid.Column="0" Width="3" HorizontalAlignment="Left" Margin="-12,-8,0,-8" Background="{StaticResource AccentBrush}" Visibility="{Binding CurrentVisibility}"/>
                                     <Border Grid.Column="0" Width="48" Height="48" CornerRadius="2" Background="#161616">
@@ -37,6 +38,10 @@
                                     <Button Grid.Column="4" Click="RowDownload_Click" Visibility="{Binding DownloadVisibility}" Background="Transparent" BorderThickness="0"
                                             Width="40" Height="40" Padding="0" Margin="4,0,-8,0" VerticalAlignment="Center">
                                         <FontIcon Glyph="{Binding DownloadGlyph}" FontFamily="Segoe MDL2 Assets" FontSize="16" Foreground="{Binding DownloadBrush}"/>
+                                    </Button>
+                                    <Button Grid.Column="5" Click="RowRemove_Click" Visibility="{Binding RemoveVisibility}" Background="Transparent" BorderThickness="0"
+                                            Width="40" Height="40" Padding="0" Margin="4,0,-8,0" VerticalAlignment="Center" ToolTipService.ToolTip="Remove from queue">
+                                        <FontIcon Glyph="&#xE711;" FontFamily="Segoe MDL2 Assets" FontSize="16" Foreground="#A0A0A0"/>
                                     </Button>
                                 </Grid>
                             </Border>
@@ -256,14 +261,18 @@
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Text="Up next" FontSize="15" FontWeight="SemiBold" Foreground="#F2F2F2" VerticalAlignment="Center"/>
+                        <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                            <TextBlock Text="Up next" FontSize="15" FontWeight="SemiBold" Foreground="#F2F2F2"/>
+                            <TextBlock Text="Hold a song and drag it to move it" FontSize="12" Foreground="#6E6E6E"/>
+                        </StackPanel>
                         <Button Grid.Column="1" Content="Refresh" Click="RefreshQueue_Click" Background="#1F1F1F" Foreground="#F2F2F2" BorderThickness="0" Padding="12,4" Margin="0,0,8,0" FontSize="12"/>
                         <Button Grid.Column="2" Content="Clear" Click="ClearQueue_Click" Background="#2A1517" Foreground="#E5484D" BorderThickness="0" Padding="12,4" FontSize="12"/>
                     </Grid>
                 </Grid>
 
                 <!-- Library Items List -->
-                <ListView x:Name="LvMedia" ItemTemplateSelector="{StaticResource MediaRowSelector}" Grid.Row="1" SelectionMode="None" IsItemClickEnabled="True" ItemClick="LvMedia_ItemClick" MaxWidth="920">
+                <ListView x:Name="LvMedia" ItemTemplateSelector="{StaticResource MediaRowSelector}" Grid.Row="1" SelectionMode="None" IsItemClickEnabled="True" ItemClick="LvMedia_ItemClick" MaxWidth="920"
+                          DragItemsStarting="LvMedia_DragItemsStarting" DragItemsCompleted="LvMedia_DragItemsCompleted">
                     <ListView.ItemContainerStyle>
                         <Style TargetType="ListViewItem">
                             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
@@ -468,6 +477,8 @@
                                     FontSize="13" BorderThickness="0" Padding="12,8" Margin="0,0,8,0"/>
                             <Button x:Name="BtnDetailDownload" Content="Download" Click="DetailDownload_Click" Background="#1F1F1F" Foreground="#F2F2F2"
                                     FontSize="13" BorderThickness="0" Padding="12,8"/>
+                            <Button x:Name="BtnDetailShare" Content="Share" Click="DetailShare_Click" Background="#1F1F1F" Foreground="#F2F2F2"
+                                    FontSize="13" BorderThickness="0" Padding="12,8" Margin="8,0,0,0" Visibility="Collapsed"/>
                         </StackPanel>
                     </StackPanel>
                 </Grid>
@@ -600,10 +611,95 @@
                                        FontSize="12" Foreground="#6E6E6E" TextWrapping="Wrap"/>
                         </StackPanel>
 
+                        <StackPanel x:Name="PanelLdacCast" Visibility="Collapsed" Margin="0,0,0,16">
+                            <ToggleSwitch x:Name="ToggleLdacCast" Header="Send to LdacCast (Bluetooth LDAC)" IsOn="False" Foreground="#F2F2F2" Toggled="ToggleLdacCast_Toggled"/>
+                            <TextBlock x:Name="TvLdacCastNote" Text="FLAC goes to the LdacCast program on this PC, which streams it to your headphones over the USB Bluetooth adapter. Nothing plays from the PC's own speakers. Start LdacCast first. Applies from the next album or song you start."
+                                       FontSize="12" Foreground="#6E6E6E" TextWrapping="Wrap"/>
+                            <!-- Phone: the LDAC engine runs inside PlxFlow, on a USB Bluetooth adapter switched to WinUSB -->
+                            <StackPanel x:Name="PanelLdacPhone" Visibility="Collapsed" Margin="0,8,0,0">
+                                <TextBlock Text="USB Bluetooth adapter" FontSize="12" Foreground="#A0A0A0"/>
+                                <TextBlock x:Name="TvLdacAdapter" Text="" FontSize="13" Foreground="#F2F2F2" TextWrapping="Wrap" Margin="0,2,0,8"/>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                    <Button x:Name="BtnLdacWinUsb" Content="Use for LDAC" Click="LdacWinUsb_Click" Margin="0,0,8,0"
+                                            Background="#2A2A2A" Foreground="#F2F2F2" BorderThickness="0" Padding="12,4" FontSize="13"/>
+                                    <Button x:Name="BtnLdacBluetooth" Content="Give back to Bluetooth" Click="LdacBluetooth_Click"
+                                            Background="#2A2A2A" Foreground="#F2F2F2" BorderThickness="0" Padding="12,4" FontSize="13"/>
+                                </StackPanel>
+                                <TextBlock Text="A switch applies the next time the adapter is plugged in. Needs an interop-unlocked phone."
+                                           FontSize="12" Foreground="#6E6E6E" TextWrapping="Wrap" Margin="0,0,0,12"/>
+                                <Grid Margin="0,0,0,4">
+                                    <TextBlock Text="Headphones" FontSize="12" Foreground="#A0A0A0" VerticalAlignment="Center"/>
+                                    <Button x:Name="BtnLdacPair" Content="Search" Click="LdacPair_Click" HorizontalAlignment="Right"
+                                            Background="#2A2A2A" Foreground="#F2F2F2" BorderThickness="0" Padding="12,4" FontSize="13"/>
+                                </Grid>
+                                <TextBlock x:Name="TvLdacStatus" Text="" FontSize="13" Foreground="#F2F2F2" TextWrapping="Wrap" Margin="0,2,0,4"/>
+                                <!-- Paired headphones: connect to one, or unpair it -->
+                                <TextBlock x:Name="TvLdacPairedHeader" Text="Paired" FontSize="12" Foreground="#A0A0A0" Visibility="Collapsed" Margin="0,4,0,4"/>
+                                <ItemsControl x:Name="ListLdacPaired" Visibility="Collapsed" Margin="0,0,0,8">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Background="#161616" Padding="8,6" Margin="0,0,0,4">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding Title}" FontSize="15" Foreground="#F2F2F2" TextTrimming="CharacterEllipsis"/>
+                                                    <TextBlock Text="{Binding Detail}" FontSize="12" Foreground="#6E6E6E"/>
+                                                </StackPanel>
+                                                <Button Grid.Column="1" Content="Connect" Tag="{Binding Address}" Click="LdacPairedConnect_Click"
+                                                        IsEnabled="{Binding CanConnect}" Margin="8,0,0,0"
+                                                        Background="#2A2A2A" Foreground="#F2F2F2" BorderThickness="0" Padding="12,4" FontSize="13"/>
+                                                <Button Grid.Column="2" Content="Unpair" Tag="{Binding Address}" Click="LdacPairedForget_Click" Margin="8,0,0,0"
+                                                        Background="#2A2A2A" Foreground="#F2F2F2" BorderThickness="0" Padding="12,4" FontSize="13"/>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <!-- Devices found while searching; tap one to connect -->
+                                <ListView x:Name="ListLdacDevices" SelectionMode="None" IsItemClickEnabled="True" ItemClick="LdacDevice_Click"
+                                          Visibility="Collapsed" Margin="0,0,0,4">
+                                    <ListView.ItemContainerStyle>
+                                        <Style TargetType="ListViewItem">
+                                            <Setter Property="Padding" Value="0"/>
+                                            <Setter Property="MinHeight" Value="40"/>
+                                            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                        </Style>
+                                    </ListView.ItemContainerStyle>
+                                    <ListView.ItemTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Padding="8,6" Background="#161616">
+                                                <TextBlock Text="{Binding Title}" FontSize="15" Foreground="#F2F2F2"/>
+                                                <TextBlock Text="{Binding Detail}" FontSize="12" Foreground="#6E6E6E"/>
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </ListView.ItemTemplate>
+                                </ListView>
+                                <TextBlock Text="Put the headphones in pairing mode, tap Search, then tap them in the list. PlxFlow connects to them again by itself afterwards."
+                                           FontSize="12" Foreground="#6E6E6E" TextWrapping="Wrap" Margin="0,0,0,12"/>
+                                <TextBlock x:Name="TvLdacVolume" Text="Volume" FontSize="12" Foreground="#A0A0A0"/>
+                                <Slider x:Name="SliderLdacVolume" Minimum="0" Maximum="100" StepFrequency="1" ValueChanged="SliderLdacVolume_ValueChanged" Margin="0,0,0,4"/>
+                                <TextBlock x:Name="TvLdacLog" Text="" FontFamily="Consolas" FontSize="12" Foreground="#6E6E6E" TextWrapping="Wrap" MaxLines="8" TextTrimming="None"/>
+                            </StackPanel>
+                        </StackPanel>
+
                         <StackPanel Margin="0,0,0,16">
                             <ToggleSwitch x:Name="ToggleHiresCheck" Header="Hi-res check button" IsOn="False" Foreground="#F2F2F2" Toggled="ToggleHiresCheck_Toggled"/>
                             <TextBlock Text="Shows a button in Now Playing that tells whether the song's file is genuine hi-res or upsampled from CD or 48 kHz audio."
                                        FontSize="12" Foreground="#6E6E6E" TextWrapping="Wrap"/>
+                        </StackPanel>
+
+                        <StackPanel Margin="0,0,0,16">
+                            <ToggleSwitch x:Name="ToggleEq" Header="Parametric EQ" IsOn="False" Foreground="#F2F2F2" Toggled="ToggleEq_Toggled"/>
+                            <StackPanel x:Name="PanelEqProfiles" Margin="0,0,0,4"/>
+                            <TextBlock x:Name="TvEqNote" FontSize="12" Foreground="#6E6E6E" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                            <Button Content="Import AutoEq file" Click="ImportEq_Click" HorizontalAlignment="Stretch"
+                                    Background="#1F1F1F" Foreground="#F2F2F2" BorderThickness="0" Padding="12,8" Margin="0,0,0,8"/>
+                            <Button Content="Paste AutoEq profile" Click="PasteEq_Click" HorizontalAlignment="Stretch"
+                                    Background="#1F1F1F" Foreground="#F2F2F2" BorderThickness="0" Padding="12,8" Margin="0,0,0,8"/>
+                            <Button Content="Scan QR code" Click="ScanEq_Click" HorizontalAlignment="Stretch"
+                                    Background="#1F1F1F" Foreground="#F2F2F2" BorderThickness="0" Padding="12,8"/>
                         </StackPanel>
 
                         <StackPanel x:Name="PanelDacFormat" Visibility="Collapsed" Margin="0,0,0,16">
@@ -647,6 +743,7 @@
         </Grid>
 
         <local:QrScannerOverlay x:Name="SettingsQrScanner" Grid.RowSpan="4" Visibility="Collapsed" ConfigScanned="SettingsQrScanner_ConfigScanned"/>
+        <local:QrScannerOverlay x:Name="ShareQrScanner" Grid.RowSpan="4" Visibility="Collapsed" ConfigScanned="ShareQrScanner_Scanned"/>
 
     </Grid>
 </Page>

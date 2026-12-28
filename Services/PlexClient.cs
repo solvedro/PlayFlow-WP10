@@ -399,7 +399,7 @@ namespace PlxFlow.Services
                         item.TrackNumber = Json.Int(meta, "index");
                         item.Uri = containerPath != null ? $"{containerPath}#{id}" : $"/library/metadata/{id}";
                         item.DownloadState = DownloadStore.Instance.TrackState(id);
-                        if (thumb.Length == 0) thumb = Json.Str(meta, "parentThumb");
+                        thumb = TrackCover(meta);
                         break;
                 }
                 item.ImageUrl = thumb;
@@ -462,6 +462,29 @@ namespace PlxFlow.Services
                 added = LocalPlaylists.Instance.Add(playlistId, metas);
                 if (added > 0) KeepLocalPlaylist(playlistId);
             });
+            return added;
+        }
+
+        /// <summary>The text of a QR code that shares a local playlist with another device on the same server.</summary>
+        public string ShareLocalPlaylist(string playlistId) =>
+            Share.PlaylistText(_serverId ?? "", LocalPlaylists.Instance.Name(playlistId),
+                LocalPlaylists.Instance.TrackMetas(playlistId).Select(m => Json.Str(m, "ratingKey")));
+
+        /// <summary>
+        /// Makes a local playlist from one shared by QR code: the songs are looked up on this server, in
+        /// order. Returns how many were found; -1 when the code comes from another server.
+        /// </summary>
+        public async Task<int> ImportSharedPlaylistAsync(Share.Playlist shared)
+        {
+            if (shared.Server.Length > 0 && !string.IsNullOrEmpty(_serverId) && shared.Server != _serverId) return -1;
+            var byKey = new Dictionary<string, JsonObject>();
+            for (int i = 0; i < shared.Keys.Count; i += 100)
+                foreach (var m in Json.Objects(await LibraryAsync("/library/metadata/" + string.Join(",", shared.Keys.Skip(i).Take(100))), "Metadata"))
+                    if (ToTrack(m).PartKey.Length > 0) byKey[Json.Str(m, "ratingKey")] = m;
+            var metas = shared.Keys.Where(byKey.ContainsKey).Select(k => byKey[k]).ToList();
+            if (metas.Count == 0) return 0;
+            int added = 0;
+            await DispatchUiAsync(() => added = LocalPlaylists.Instance.Add(LocalPlaylists.Instance.Create(shared.Name), metas));
             return added;
         }
 
@@ -553,10 +576,23 @@ namespace PlxFlow.Services
             catch { }
         }
 
+        /// <summary>
+        /// A track's cover: its album's, as on the album page. A track's own "thumb" is art embedded in the
+        /// file, which the server may list yet fail to serve, so it is used only for tracks with no album.
+        /// </summary>
+        private static string TrackCover(JsonObject meta)
+        {
+            string named = Json.Str(meta, "parentThumb");
+            if (named.Length > 0) return named;
+            string album = Json.Str(meta, "parentRatingKey");
+            if (album.Length > 0) return $"/library/metadata/{album}/thumb";
+            string own = Json.Str(meta, "thumb");
+            return own.Length > 0 ? own : Json.Str(meta, "grandparentThumb");
+        }
+
         private static PlexTrack ToTrack(JsonObject meta)
         {
             var media = Json.Objects(meta, "Media").FirstOrDefault();
-            string thumb = Json.Str(meta, "thumb");
             string key = Json.Str(meta, "ratingKey");
             return new PlexTrack
             {
@@ -564,7 +600,7 @@ namespace PlxFlow.Services
                 Title = Json.Str(meta, "title"),
                 Artist = TrackArtist(meta),
                 Album = Json.Str(meta, "parentTitle"),
-                Thumb = thumb.Length > 0 ? thumb : Json.Str(meta, "parentThumb"),
+                Thumb = TrackCover(meta),
                 DurationSec = Json.Int(meta, "duration") / 1000,
                 TrackNumber = Json.Int(meta, "index"),
                 PartKey = Json.Str(Json.Objects(media, "Part").FirstOrDefault(), "key"),

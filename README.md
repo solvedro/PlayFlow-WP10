@@ -82,6 +82,27 @@ On the **desktop**, where the OS permits it, PlxFlow opens the output device in 
 
 On an **interop-unlocked phone**, a USB DAC can still be run at a track's native rate. In settings, the **output format** panel — and an optional prompt while a track plays — writes the DAC's shared-mode format to match the track, then restarts playback briefly so the change takes effect, with no need to unplug the DAC. On a normal phone this panel does not appear.
 
+## LDAC over a USB Bluetooth adapter
+
+On an **interop-unlocked phone** (and on the desktop via the separate `LdacCast` app on `127.0.0.1`), PlxFlow can stream LDAC (up to 24-bit / 96 kHz) to Bluetooth headphones through an external USB Bluetooth adapter switched onto the `WINUSB` driver. It does not use the phone's built-in Bluetooth radio.
+
+### Supported hardware (current)
+
+- **Chipset:** **Realtek RTL8761BU only** — the native BTstack engine (`ldaccast_phone.dll`, built from `LdacCast-Desktop`) hardcodes `btstack_chipset_realtek_set_product_id(0x8771)` and loads `LdacCast\rtl8761bu_fw`.
+- **Phone driver switcher:** `Services/Audio/BluetoothDongle.cs` currently targets **only the ASUS USB-BT500 (`VID_0B05&PID_190E`)**.
+
+### Supporting a different USB Bluetooth dongle
+
+1. **Find the adapter's USB ID:** Plug the dongle into a Windows PC and note its `VID_XXXX&PID_YYYY` from Device Manager (Details → Hardware Ids).
+2. **Update the phone's WinUSB switcher (`PlxFlow-Win10Mobile`):**
+   - In `Services/Audio/BluetoothDongle.cs`, change `Vid`, `Pid`, and `Root` (`SYSTEM\CurrentControlSet\Enum\USB\VID_...&PID_...`) — or generalize `Find()` to scan `SYSTEM\CurrentControlSet\Enum\USB` for multiple supported VID/PIDs or Bluetooth class entries.
+   - Optionally update the adapter label in `Views/MainPage.xaml.cs` (`ShowLdacPhone`).
+3. **Update the native engine (`LdacCast-Desktop`) if it is not an RTL8761BU:**
+   - **Another RTL8761BU dongle** (for example, TP-Link UB500): no engine code changes are needed; ensure `LdacCast\rtl8761bu_fw` is present (run `LdacCast-Desktop` once on a PC with the Realtek Windows driver installed so it extracts `%APPDATA%\LdacCast\firmware\rtl8761bu_fw`, then run `native\build.cmd`).
+   - **A different Realtek USB chipset:** update `btstack_chipset_realtek_set_product_id(...)` in `LdacCast-Desktop\src\ldac_engine.c` (`ldac_engine_start`), extract/bundle the matching Realtek firmware file in `LdacCast-Desktop\src\main.c` (`prepare_realtek_firmware`) and `native\build.cmd`, and update the `<Content Include="LdacCast\..." />` entry in `PlxFlow.csproj`.
+   - **A non-Realtek chipset** (for example, `csr` or `bcm` under `LdacCast-Desktop\extern\btstack\chipset\`): compile and link that chipset's sources in `LdacCast-Desktop\CMakeLists.txt` and `LdacCast-Desktop\build_phone.cmd`, and switch `hci_set_chipset(...)` in `LdacCast-Desktop\src\ldac_engine.c` (or omit chipset firmware loading if the adapter runs from ROM).
+4. **Rebuild and deploy:** Run `native\build.cmd` to rebuild `regshim.dll` and `ldaccast_phone.dll`, then run `build.cmd` and `deploy.cmd`.
+
 ## Build
 
 Requirements: Visual Studio 2022 Build Tools with the UWP workload and the Windows 10 SDK 10.0.15063.

@@ -19,3 +19,12 @@ BundleArtifacts/
 # Local tooling
 .claude/
 __pycache__/
+
+# LDAC engine (built from LdacCast-Desktop) and the adapter's Realtek firmware: local only
+ldaccast_phone.dll
+LdacCast/
+
+# Native build intermediates
+*.obj
+*.exp
+*.lib

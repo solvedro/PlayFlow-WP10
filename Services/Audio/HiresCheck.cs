@@ -131,7 +131,8 @@ namespace PlxFlow.Services.Audio
             if (padded16 == true) lines.Add($"16-bit audio padded to {bits} bits.");
             else if (padded16 == false) lines.Add($"Real {bits}-bit audio.");
             lines.Add("");
-            lines.Add("Checked: one minute from the middle of the original file.");
+            lines.Add("Checked: one minute from the middle of the original file, not the whole song.");
+            lines.Add("The verdict is an estimate read from the sound's frequencies, not a certainty: a song can change partway through, and some recordings mislead the check.");
             lines.Add(Details(rows, hz, rate));
             return string.Join("\n", lines);
         }

@@ -40,6 +40,8 @@ namespace PlxFlow.Services
         private bool _ownShuffle;
         private bool _ownPlaying;
         private ExclusiveOutput _engine;
+        private EqFlacSource _eqSource;     // the current track, decoded here so the EQ can be applied
+        private int _opening;               // counts track opens, so a slow EQ open cannot land on a later track
         private bool _viaMediaPlayer;                     // the current track is on the media player
         private double _resumeAt = -1;                    // where to pick up when nothing is open
         private readonly HashSet<string> _notExclusive = new HashSet<string>();
@@ -134,7 +136,8 @@ namespace PlxFlow.Services
             _streamUri = streamUri;
             int start = Math.Max(0, Math.Min(startIndex, tracks.Count - 1));
 
-            if (ExclusiveOutput.Enabled && ExclusiveOutput.Allowed)
+            // Exclusive output and the EQ both need the samples, so the queue is played track by track here.
+            if (ExclusiveOutput.Active || Eq.Active != null)
             {
                 lock (_gate)
                 {
@@ -262,18 +265,27 @@ namespace PlxFlow.Services
         private void StartCurrent(double atSeconds)
         {
             CloseOutputs();
+            _opening++;
             var track = CurrentTrack;
             if (track == null) return;
             _ownPlaying = true;
 
             // Converted tracks arrive as FLAC too.
-            if ((track.Container == "flac" || track.NeedsConversion) && !_notExclusive.Contains(track.RatingKey))
+            bool flac = track.Container == "flac" || track.NeedsConversion;
+            if (flac && ExclusiveOutput.Active && !_notExclusive.Contains(track.RatingKey))
             {
+                _lastOutputError = "";
                 var engine = new ExclusiveOutput();
                 _engine = engine;
                 engine.Changed += () => StateChanged?.Invoke();
                 engine.Finished += outcome => OnUi(() => EngineFinished(engine, outcome));
                 engine.Start(_streamUri(track), atSeconds);
+            }
+            else if (flac && Eq.Active != null)
+            {
+                _viaMediaPlayer = true;
+                var uri = _streamUri(track);
+                var ignored = OpenWithEqAsync(_opening, uri, atSeconds);
             }
             else
             {
@@ -286,10 +298,30 @@ namespace PlxFlow.Services
             StateChanged?.Invoke();
         }
 
+        /// <summary>Opens a FLAC track through <see cref="EqFlacSource"/>; plays it plainly if that fails.</summary>
+        private async System.Threading.Tasks.Task OpenWithEqAsync(int opening, Uri uri, double atSeconds)
+        {
+            MediaSource media;
+            EqFlacSource source = null;
+            try { source = await EqFlacSource.OpenAsync(uri); media = source.Media; }
+            catch { media = MediaSource.CreateFromUri(uri); }
+            lock (_gate)
+            {
+                if (opening != _opening || !_viaMediaPlayer) { source?.Dispose(); return; }
+                _eqSource = source;
+                _player.Source = media;
+                if (atSeconds > 0) _player.PlaybackSession.Position = TimeSpan.FromSeconds(atSeconds);
+                if (_ownPlaying) _player.Play();
+            }
+            StateChanged?.Invoke();
+        }
+
         private void CloseOutputs()
         {
             _engine?.Dispose();
             _engine = null;
+            _eqSource?.Dispose();
+            _eqSource = null;
             if (_viaMediaPlayer)
             {
                 _player.Pause();
@@ -308,7 +340,7 @@ namespace PlxFlow.Services
                 {
                     Advance(true);
                 }
-                else if (outcome == ExclusiveOutput.Outcome.CouldNotStart)
+                else if (outcome == ExclusiveOutput.Outcome.CouldNotStart && !engine.ViaLdacCast)
                 {
                     // Not a format the device takes, or the device is busy: this track goes through Windows.
                     _lastOutputError = engine.Error;
@@ -318,7 +350,8 @@ namespace PlxFlow.Services
                 }
                 else
                 {
-                    // The device went away mid-track, as when a DAC is unplugged: stop there.
+                    // The device went away mid-track, as when a DAC is unplugged, or LdacCast is not
+                    // there: stop, rather than play out of the laptop's speakers.
                     _lastOutputError = engine.Error;
                     double position = engine.PositionSec;
                     CloseOutputs();
@@ -370,6 +403,95 @@ namespace PlxFlow.Services
 
         // ------------------------------------------------------------ Controls
 
+        /// <summary>Takes a track out of the queue. Removing the one playing goes on to the next (or stops at the end).</summary>
+        public void RemoveAt(int index)
+        {
+            if (!HasQueue || index < 0 || index >= _tracks.Count) return;
+            if (_tracks.Count == 1) { Clear(); return; }
+            if (_own)
+            {
+                lock (_gate)
+                {
+                    bool wasCurrent = index == CurrentIndex;
+                    bool playing = _ownPlaying;
+                    int pos = _order.IndexOf(index);
+                    _tracks.RemoveAt(index);
+                    _order.RemoveAt(pos);
+                    for (int i = 0; i < _order.Count; i++) if (_order[i] > index) _order[i]--;
+                    if (pos < _at) _at--;
+                    if (wasCurrent)
+                    {
+                        bool atEnd = _at >= _order.Count;
+                        if (atEnd) _at = _order.Count - 1;
+                        StartCurrent(0);
+                        if (atEnd || !playing) PlayPause();
+                        return;
+                    }
+                }
+                StateChanged?.Invoke();
+                return;
+            }
+            if (index == CurrentIndex)
+            {
+                // Step off the track first; the list cannot drop the item it is playing.
+                var order = PlayOrder();
+                int pos = order.IndexOf(_list.Items[index]);
+                bool atEnd = pos == order.Count - 1;
+                var next = order[atEnd ? pos - 1 : pos + 1];
+                _list.MoveTo((uint)_list.Items.IndexOf(next));
+                if (atEnd) _player.Pause();
+            }
+            var shuffled = _list.ShuffleEnabled ? _list.ShuffledItems.ToList() : null;
+            var item = _list.Items[index];
+            _list.Items.RemoveAt(index);
+            _tracks.RemoveAt(index);
+            if (shuffled != null) { shuffled.Remove(item); _list.SetShuffledItems(shuffled); }
+            StateChanged?.Invoke();
+        }
+
+        /// <summary>Moves a track in the queue as shown; without shuffle the play order follows it. Playback goes on.</summary>
+        public void Move(int from, int to)
+        {
+            if (!HasQueue || from < 0 || to < 0 || from >= _tracks.Count || to >= _tracks.Count || from == to) return;
+            int current = CurrentIndex;
+            int Moved(int k) => k == from ? to : from < to && k > from && k <= to ? k - 1 : from > to && k >= to && k < from ? k + 1 : k;
+            if (_own)
+            {
+                lock (_gate)
+                {
+                    var track = _tracks[from];
+                    _tracks.RemoveAt(from);
+                    _tracks.Insert(to, track);
+                    if (_ownShuffle) _order = _order.Select(Moved).ToList();
+                    else { _order = Enumerable.Range(0, _tracks.Count).ToList(); if (current >= 0) _at = Moved(current); }
+                }
+                StateChanged?.Invoke();
+                return;
+            }
+            var shuffled = _list.ShuffleEnabled ? _list.ShuffledItems.ToList() : null;
+            // The playing item cannot leave the list, so when it is the one moving, its neighbours move round it.
+            if (from == current)
+            {
+                if (from < to) for (int k = from + 1; k <= to; k++) MoveListItem(k, k - 1);
+                else for (int k = from - 1; k >= to; k--) MoveListItem(k, k + 1);
+            }
+            else MoveListItem(from, to);
+            if (shuffled != null) _list.SetShuffledItems(shuffled);
+            StateChanged?.Invoke();
+        }
+
+        private void MoveListItem(int from, int to)
+        {
+            var item = _list.Items[from];
+            var track = _tracks[from];
+            _list.Items.RemoveAt(from);
+            _tracks.RemoveAt(from);
+            _list.Items.Insert(to, item);
+            _tracks.Insert(to, track);
+        }
+
+        private List<MediaPlaybackItem> PlayOrder() => _list.ShuffleEnabled ? _list.ShuffledItems.ToList() : _list.Items.ToList();
+
         public void Clear()
         {
             lock (_gate)
@@ -395,6 +517,7 @@ namespace PlxFlow.Services
         public void PlayPause()
         {
             if (!HasQueue) return;
+            int press = ++_presses;
             if (_own)
             {
                 lock (_gate)
@@ -406,15 +529,50 @@ namespace PlxFlow.Services
                         _ownPlaying = false;
                     }
                     else if (_engine != null) { _engine.Resume(); _ownPlaying = true; }
-                    else if (_viaMediaPlayer) { _player.Play(); _ownPlaying = true; }
+                    else if (_viaMediaPlayer)
+                    {
+                        double at = PositionSec;
+                        _player.Play();
+                        _ownPlaying = true;
+                        EnsureResumed(press, at);
+                    }
                     else StartCurrent(Math.Max(0, _resumeAt));
                     UpdateSystemControls();
                 }
                 StateChanged?.Invoke();
                 return;
             }
-            if (IsPlaying) _player.Pause();
-            else _player.Play();
+            if (IsPlaying) { _player.Pause(); return; }
+            double position = PositionSec;
+            _player.Play();
+            EnsureResumed(press, position);
+        }
+
+        private int _presses;   // play/pause presses, so a check for a resume is dropped once the user pauses again
+
+        /// <summary>
+        /// A pause left long enough, as with the phone locked, can leave the media player holding a
+        /// stream that is gone: Windows closes a paused source while the app is suspended, and the
+        /// server drops an idle connection. Play then does nothing. If the track has not started
+        /// shortly after a resume, it is opened again where it was.
+        /// </summary>
+        private async void EnsureResumed(int press, double position)
+        {
+            await Task.Delay(2500);
+            if (press != _presses) return;
+            var state = _player.PlaybackSession.PlaybackState;
+            if (state == MediaPlaybackState.Playing || state == MediaPlaybackState.Opening || state == MediaPlaybackState.Buffering) return;
+            if (_own)
+            {
+                lock (_gate)
+                {
+                    if (!_ownPlaying || !_viaMediaPlayer) return;
+                    StartCurrent(position);
+                }
+                return;
+            }
+            if (_list == null) return;
+            await ReopenListAsync((int)_list.CurrentItemIndex, position, 0);
         }
 
         public void Next()
@@ -467,16 +625,19 @@ namespace PlxFlow.Services
         public async Task<bool> ReapplyFormatAsync(int idleGapMs = 1500)
         {
             if (_own || _list == null) return false;      // exclusive path is not used on the phone
-            int index;
-            double position;
+            return await ReopenListAsync((int)_list.CurrentItemIndex, _player.PlaybackSession.Position.TotalSeconds, idleGapMs);
+        }
+
+        /// <summary>Drops the list's stream and opens it again at <paramref name="index"/>, <paramref name="position"/>.</summary>
+        private async Task<bool> ReopenListAsync(int index, double position, int idleGapMs)
+        {
             lock (_gate)
             {
-                index = (int)_list.CurrentItemIndex;
-                position = _player.PlaybackSession.Position.TotalSeconds;
+                if (_list == null) return false;
                 _player.Pause();
                 _player.Source = null;                    // drop the stream so the device deactivates
             }
-            await Task.Delay(idleGapMs);
+            if (idleGapMs > 0) await Task.Delay(idleGapMs);
             lock (_gate)
             {
                 if (_list == null) return false;
@@ -598,7 +759,10 @@ namespace PlxFlow.Services
             double natural = engine != null ? engine.DurationSec : _own && !_viaMediaPlayer ? 0 : session.NaturalDuration.TotalSeconds;
             player.Duration = natural > 0 ? natural : track.DurationSec;
             if (engine != null && engine.FormatText.Length > 0) player.ExclusiveFormat = engine.FormatText;
-            else if (_own && _notExclusive.Contains(track.RatingKey)) player.ExclusiveNote = _lastOutputError;
+            else if (_own && (_notExclusive.Contains(track.RatingKey) || (!_ownPlaying && _lastOutputError.Length > 0)))
+                player.ExclusiveNote = _lastOutputError;
+            var eq = Eq.Active;
+            if (eq != null && (_engine != null || _eqSource != null)) player.EqName = eq.Name;
             return player;
         }
     }

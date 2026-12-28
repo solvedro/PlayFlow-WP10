@@ -9,7 +9,7 @@
   <Identity
     Name="PlxFlow.Win10Mobile"
     Publisher="CN=PlxFlow"
-    Version="0.4.0.0" />
+    Version="0.5.10.0" />
 
   <mp:PhoneIdentity PhoneProductId="440b101b-f004-498d-bc75-d2aedc2edfd3" PhonePublisherId="00000000-0000-0000-0000-000000000000"/>
 

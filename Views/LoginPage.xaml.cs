@@ -29,6 +29,7 @@ namespace PlxFlow.Views
             base.OnNavigatedTo(e);
             await DownloadStore.Instance.LoadAsync();
             await LocalPlaylists.Instance.LoadAsync();
+            Services.Audio.Eq.Load();
             if (_client.IsLoggedIn) await ConnectAsync(saved: true);
             else ShowStart("", false);
         }

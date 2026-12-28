@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using PlxFlow.Models;
 using PlxFlow.Services;
+using PlxFlow.Services.Audio;
 using Windows.Foundation;
 using Windows.Storage;
 using Windows.Storage.Pickers;
@@ -190,6 +191,12 @@ namespace PlxFlow.Views
 
         private void OnBackRequested(object sender, BackRequestedEventArgs e)
         {
+            if (ShareQrScanner.Visibility == Visibility.Visible)
+            {
+                _ = ShareQrScanner.StopAsync();
+                e.Handled = true;
+                return;
+            }
             if (SettingsQrScanner.Visibility == Visibility.Visible)
             {
                 _ = SettingsQrScanner.StopAsync();
@@ -282,6 +289,7 @@ namespace PlxFlow.Views
             bool canSave = _detailTarget != null && (_detailTarget.Kind == "album" || _detailTarget.Kind == "playlist");
             string status = canSave ? store.Status(_detailTarget.Id) : null;
             BtnDetailDownload.Visibility = canSave ? Visibility.Visible : Visibility.Collapsed;
+            BtnDetailShare.Visibility = _detailTarget != null && LocalPlaylists.IsLocal(_detailTarget.Id) ? Visibility.Visible : Visibility.Collapsed;
             BtnDetailDownload.Content = status ?? "Download";
             BtnDetailDownload.Foreground = status == "Saved" ? (Brush)Application.Current.Resources["AccentBrush"] : new SolidColorBrush(Color.FromArgb(255, 242, 242, 242));
             BtnDetailDownload.IsEnabled = status != null || _client.IsConnected;
@@ -429,6 +437,219 @@ namespace PlxFlow.Views
             set => ApplicationData.Current.LocalSettings.Values[HiresCheckSetting] = value;
         }
 
+        // ---- Parametric EQ ----
+
+        private bool _showingEq;
+
+        /// <summary>The EQ switch, the saved profiles (tap to select, QR to share, ✕ to remove) and the note.</summary>
+        private void ShowEq()
+        {
+            _showingEq = true;
+            var names = Eq.Names;
+            ToggleEq.IsOn = Eq.Enabled && names.Count > 0;
+            _showingEq = false;
+
+            PanelEqProfiles.Children.Clear();
+            string selected = Eq.Selected;
+            var accent = (Brush)Application.Current.Resources["AccentBrush"];
+            foreach (var name in names)
+            {
+                var profile = Eq.Profile(name);
+                bool isSelected = name == selected;
+                var row = new Grid { Margin = new Thickness(0, 0, 0, 4), Background = new SolidColorBrush(Color.FromArgb(255, 0x16, 0x16, 0x16)) };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(4) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                var bar = new Border { Background = isSelected ? accent : new SolidColorBrush(Colors.Transparent) };
+                var text = new StackPanel { Margin = new Thickness(12, 8, 8, 8) };
+                text.Children.Add(new TextBlock { Text = name, FontSize = 15, Foreground = isSelected ? accent : new SolidColorBrush(Color.FromArgb(255, 242, 242, 242)), TextTrimming = TextTrimming.CharacterEllipsis });
+                text.Children.Add(new TextBlock { Text = profile.Summary, FontSize = 12, Foreground = new SolidColorBrush(Color.FromArgb(255, 110, 110, 110)) });
+                var pick = new Button { Content = text, Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0), Padding = new Thickness(0),
+                    HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left };
+                pick.Click += (s, e) => { Eq.Selected = name; if (!Eq.Enabled) Eq.Enabled = true; ShowEq(); RefreshEqLabel(); };
+                var share = EqRowButton("");
+                share.Click += async (s, e) => await ShowQrAsync(name, Share.EqText(profile),
+                    "On the other device, open Settings → Parametric EQ → Scan QR code.", "This profile has too many filters for one QR code.");
+                var remove = EqRowButton("");
+                remove.Click += async (s, e) =>
+                {
+                    var ask = new ContentDialog { Title = "Remove “" + name + "”?", PrimaryButtonText = "Remove", SecondaryButtonText = "Cancel" };
+                    if (await ask.ShowAsync() != ContentDialogResult.Primary) return;
+                    Eq.Remove(name);
+                    ShowEq();
+                    RefreshEqLabel();
+                };
+                Grid.SetColumn(pick, 1); Grid.SetColumn(share, 2); Grid.SetColumn(remove, 3);
+                row.Children.Add(bar); row.Children.Add(pick); row.Children.Add(share); row.Children.Add(remove);
+                PanelEqProfiles.Children.Add(row);
+            }
+
+            TvEqNote.Text = (names.Count == 0 ? "No profile yet. " : "") +
+                "Import a ParametricEQ.txt from autoeq.app to correct your headphones. Applies to FLAC playback, " +
+                "including exclusive output; other formats play without EQ. Turning it on applies from the next " +
+                "album or song you start; switching profiles or turning it off is heard at once. While the EQ is on " +
+                "the output is not bit-perfect.";
+        }
+
+        private static Button EqRowButton(string glyph) => new Button
+        {
+            Content = new FontIcon { Glyph = glyph, FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 16, Foreground = new SolidColorBrush(Color.FromArgb(255, 160, 160, 160)) },
+            Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0), Width = 44, VerticalAlignment = VerticalAlignment.Stretch
+        };
+
+        /// <summary>The output line under the track names says which profile is applied.</summary>
+        private void RefreshEqLabel()
+        {
+            if (_client.ActivePlayer != null) UpdateNowPlayingUI(_client.ActivePlayer);
+        }
+
+        private async void ToggleEq_Toggled(object sender, RoutedEventArgs e)
+        {
+            if (_showingEq) return;
+            if (ToggleEq.IsOn && Eq.Names.Count == 0)
+            {
+                _showingEq = true; ToggleEq.IsOn = false; _showingEq = false;
+                await ImportEqFileAsync();
+                return;
+            }
+            Eq.Enabled = ToggleEq.IsOn;
+            if (ToggleEq.IsOn && Eq.Selected == null && Eq.Names.Count > 0) Eq.Selected = Eq.Names[0];
+            ShowEq();
+            RefreshEqLabel();
+        }
+
+        private async void ImportEq_Click(object sender, RoutedEventArgs e) => await ImportEqFileAsync();
+
+        private async Task ImportEqFileAsync()
+        {
+            try
+            {
+                var picker = new FileOpenPicker();
+                picker.FileTypeFilter.Add(".txt");
+                picker.FileTypeFilter.Add("*");
+                var file = await picker.PickSingleFileAsync();
+                if (file == null) return;
+                string name = System.Text.RegularExpressions.Regex.Replace(file.DisplayName, @"(?i)\s*ParametricEQ$", "").Trim();
+                if (name.Length == 0) name = "Custom";
+                var props = await file.GetBasicPropertiesAsync();
+                string content = props.Size > 65536 ? "" : await FileIO.ReadTextAsync(file);
+                if (!Eq.Import(name, content)) { TvEqNote.Text = "That file is not an AutoEq parametric profile (ParametricEQ.txt)"; return; }
+                ShowEq();
+                RefreshEqLabel();
+            }
+            catch { TvEqNote.Text = "The file could not be read"; }
+        }
+
+        private async void PasteEq_Click(object sender, RoutedEventArgs e)
+        {
+            var box = new StackPanel();
+            var name = new TextBox { PlaceholderText = "Headphones, e.g. KZ ZS10 Pro", Margin = new Thickness(0, 0, 0, 8) };
+            var body = new TextBox
+            {
+                PlaceholderText = "Preamp: -6.3 dB\nFilter 1: ON LSC Fc 105 Hz Gain 5.9 dB Q 0.70\n…",
+                AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 160, FontSize = 12,
+                FontFamily = new FontFamily("Consolas"), IsSpellCheckEnabled = false
+            };
+            var error = new TextBlock { FontSize = 12, Foreground = new SolidColorBrush(Color.FromArgb(255, 110, 110, 110)), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) };
+            box.Children.Add(name); box.Children.Add(body); box.Children.Add(error);
+            var dialog = new ContentDialog { Title = "AutoEq profile", Content = box, PrimaryButtonText = "Save", SecondaryButtonText = "Cancel" };
+            dialog.PrimaryButtonClick += (d, args) =>
+            {
+                string n = name.Text.Trim();
+                if (!Eq.Import(n.Length > 0 ? n : "Custom", body.Text ?? ""))
+                {
+                    error.Text = "No filters found. Paste the ParametricEQ text from AutoEq";
+                    args.Cancel = true;
+                }
+            };
+            if (await dialog.ShowAsync() == ContentDialogResult.Primary) { ShowEq(); RefreshEqLabel(); }
+        }
+
+        private async void ScanEq_Click(object sender, RoutedEventArgs e) => await StartShareScanAsync();
+
+        // ---- Sharing by QR code ----
+
+        private async void DetailShare_Click(object sender, RoutedEventArgs e)
+        {
+            var target = _detailTarget;
+            if (target == null || !LocalPlaylists.IsLocal(target.Id)) return;
+            string text = _client.ShareLocalPlaylist(target.Id);
+            if (Share.ParsePlaylist(text) == null)
+            {
+                await new ContentDialog { Title = target.Title, Content = "The playlist is empty, so there is nothing to share.", CloseButtonText = "OK" }.ShowAsync();
+                return;
+            }
+            await ShowQrAsync(target.Title, text, "On the other device, open Lists → Scan a shared playlist. It must use the same Plex server.",
+                "“" + target.Title + "” has too many songs for one QR code (about 350 fit). Split it into smaller playlists to share it.");
+        }
+
+        /// <summary>Shows <paramref name="text"/> as a QR code, or <paramref name="tooLong"/> when it does not fit in one.</summary>
+        private async Task ShowQrAsync(string title, string text, string howToScan, string tooLong)
+        {
+            var matrix = Share.Qr(text);
+            if (matrix == null)
+            {
+                await new ContentDialog { Title = title, Content = tooLong, CloseButtonText = "OK" }.ShowAsync();
+                return;
+            }
+            // Drawn at a whole number of pixels per module so the squares stay sharp.
+            int scale = Math.Max(2, 720 / matrix.Width);
+            int w = matrix.Width * scale, h = matrix.Height * scale;
+            var pixels = new byte[w * h * 4];
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    byte v = matrix[x / scale, y / scale] ? (byte)0 : (byte)255;
+                    int i = (y * w + x) * 4;
+                    pixels[i] = pixels[i + 1] = pixels[i + 2] = v;
+                    pixels[i + 3] = 255;
+                }
+            var bitmap = new WriteableBitmap(w, h);
+            using (var stream = System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.AsStream(bitmap.PixelBuffer))
+                stream.Write(pixels, 0, pixels.Length);
+            bitmap.Invalidate();
+
+            var content = new StackPanel();
+            content.Children.Add(new Image { Source = bitmap, Stretch = Stretch.Uniform, MaxWidth = 320, MaxHeight = 320, HorizontalAlignment = HorizontalAlignment.Center });
+            content.Children.Add(new TextBlock { Text = howToScan, FontSize = 13, Foreground = new SolidColorBrush(Color.FromArgb(255, 160, 160, 160)), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 0) });
+            await new ContentDialog { Title = title, Content = content, CloseButtonText = "Done" }.ShowAsync();
+        }
+
+        /// <summary>Reads a playlist or EQ profile shared from another PlxFlow (Windows or Android).</summary>
+        private async Task StartShareScanAsync()
+        {
+            ShareQrScanner.LookFor("Scan a PlxFlow QR code",
+                text => Share.ParsePlaylist(text) != null || Share.ParseEq(text, out _, out _),
+                "That QR code is not a PlxFlow playlist or EQ profile");
+            await ShareQrScanner.StartAsync();
+        }
+
+        private async void ShareQrScanner_Scanned(string text)
+        {
+            if (Share.ParseEq(text, out string eqName, out string eqText))
+            {
+                Eq.Import(eqName, eqText);
+                if (SettingsOverlay.Visibility == Visibility.Visible) ShowEq();
+                RefreshEqLabel();
+                ShowNotice("EQ profile “" + eqName + "” added and selected");
+                return;
+            }
+            var shared = Share.ParsePlaylist(text);
+            if (shared == null) return;
+            int found;
+            try { found = await _client.ImportSharedPlaylistAsync(shared); }
+            catch { found = -2; }
+            string message =
+                found == -1 ? "This playlist comes from another Plex server. Sign in to the same server to open it." :
+                found == -2 ? "The server could not be reached. Try again when it is." :
+                found == 0 ? "None of its songs are on this server." :
+                found < shared.Keys.Count ? $"Added “{shared.Name}” with {found} of {shared.Keys.Count} songs. The rest are not on this server." :
+                $"Added “{shared.Name}” with {found} {(found == 1 ? "song" : "songs")}.";
+            await new ContentDialog { Title = "Shared playlist", Content = message, CloseButtonText = "OK" }.ShowAsync();
+            if (found > 0 && _currentTab == "playlists") _ = LoadTabAsync("playlists", TbSearch.Text?.Trim() ?? "");
+        }
+
         private void ToggleHiresCheck_Toggled(object sender, RoutedEventArgs e)
         {
             HiresCheckOn = ToggleHiresCheck.IsOn;
@@ -489,7 +710,7 @@ namespace PlxFlow.Views
         private void Client_PlayerUpdated(Player player)
         {
             UpdateNowPlayingUI(player);
-            if (_currentTab == "queue" && LvMedia.ItemsSource is List<MediaListItem> queue)
+            if (_currentTab == "queue" && LvMedia.ItemsSource is IList<MediaListItem> queue)
             {
                 int current = PlexPlayer.Instance.CurrentIndex;
                 for (int i = 0; i < queue.Count; i++) queue[i].IsCurrent = i == current;
@@ -506,6 +727,7 @@ namespace PlxFlow.Views
         private bool _showOutput;
         private string _exclusiveFormat = "";
         private string _exclusiveNote = "";
+        private string _eqName = "";
 
         /// <summary>The line under the track details: the output device and its format, when this phone is playing.</summary>
         private void UpdateOutputBadge()
@@ -515,11 +737,13 @@ namespace PlxFlow.Views
                 // The device's name, then what is really being sent to it instead of the mixer's format.
                 string device = AudioOutput.Text;
                 int cut = device.IndexOf(" \u00B7 ", StringComparison.Ordinal);
-                TvOutputBadge.Text = (cut > 0 ? device.Substring(0, cut) : device) + " \u00B7 " + _exclusiveFormat + " \u00B7 exclusive";
+                TvOutputBadge.Text = (cut > 0 ? device.Substring(0, cut) : device) + " \u00B7 " + _exclusiveFormat + " \u00B7 exclusive" + EqSuffix;
                 return;
             }
-            TvOutputBadge.Text = !_showOutput ? "" : _exclusiveNote.Length > 0 ? AudioOutput.Text + " · not exclusive: " + _exclusiveNote : AudioOutput.Text;
+            TvOutputBadge.Text = !_showOutput ? "" : (_exclusiveNote.Length > 0 ? AudioOutput.Text + " · not exclusive: " + _exclusiveNote : AudioOutput.Text) + EqSuffix;
         }
+
+        private string EqSuffix => _eqName.Length > 0 ? " · EQ " + _eqName : "";
 
         private void UpdateNowPlayingUI(Player player)
         {
@@ -545,6 +769,7 @@ namespace PlxFlow.Views
             _showOutput = hasTrack;
             _exclusiveFormat = hasTrack ? player.ExclusiveFormat : "";
             _exclusiveNote = hasTrack ? player.ExclusiveNote : "";
+            _eqName = hasTrack ? player.EqName : "";
             UpdateOutputBadge();
             UpdateHiresButton();
             TvCodecBadge.Text = hasTrack && !string.IsNullOrEmpty(player.Format) ? player.Format + (player.Downloaded ? " · on this phone" : player.Converted ? " · converted to FLAC" : " · original file") : "";
@@ -783,6 +1008,7 @@ namespace PlxFlow.Views
                         bool searching = !string.IsNullOrEmpty(query);
                         items = new List<MediaListItem> { Heading("header", "Local playlists") };
                         items.AddRange(local.Count > 0 ? local : new List<MediaListItem> { Heading("note", searching ? "None match" : "None yet. Tap + on a song to start one") });
+                        if (!searching) items.Add(Heading("action", "Scan a shared playlist"));
                         items.Add(Heading("header", "Server playlists"));
                         items.AddRange(server.Count > 0 ? server : new List<MediaListItem> { Heading("note", searching ? "None match" : _client.IsConnected ? "None" : "Out of reach") });
                         break;
@@ -795,7 +1021,7 @@ namespace PlxFlow.Views
 
             PbLibrary.IsActive = false;
             PbLibrary.Visibility = Visibility.Collapsed;
-            LvMedia.ItemsSource = items;
+            ShowItems(items, tab == "queue");
             if (tab == "albums")
                 SetCoverFlowAlbums(items);
 
@@ -854,7 +1080,8 @@ namespace PlxFlow.Views
             if (MiniPlayerBar != null) MiniPlayerBar.Visibility = (isNowPlaying || immersive) ? Visibility.Collapsed : Visibility.Visible;
             if (LibrarySearchHeader != null)
             {
-                bool showSearchRow = (_currentTab != "queue") && (!immersive || _cfShowSearch);
+                // On the queue tab this row holds the queue header (Clear), not the search box.
+                bool showSearchRow = _currentTab == "queue" || !immersive || _cfShowSearch;
                 LibrarySearchHeader.Visibility = showSearchRow ? Visibility.Visible : Visibility.Collapsed;
             }
 
@@ -1436,6 +1663,7 @@ namespace PlxFlow.Views
 
         private async void LvMedia_ItemClick(object sender, ItemClickEventArgs e)
         {
+            if (e.ClickedItem is MediaListItem action && action.IsAction) { await StartShareScanAsync(); return; }
             if (!(e.ClickedItem is MediaListItem item) || item.IsHeading) return;
 
             if (item.Kind == "track")
@@ -1559,16 +1787,257 @@ namespace PlxFlow.Views
         }
 
         private void RefreshQueue_Click(object sender, RoutedEventArgs e) => _ = LoadTabAsync("queue", "");
-        private void ClearQueue_Click(object sender, RoutedEventArgs e)
+        private async void ClearQueue_Click(object sender, RoutedEventArgs e)
         {
+            if (PlexPlayer.Instance.Queue.Count == 0) return;
+            if (!await ConfirmAsync("Clear the queue? Playback stops.", "Clear")) return;
             PlexPlayer.Instance.Clear();
             _ = LoadTabAsync("queue", "");
+        }
+
+        /// <summary>
+        /// Fills the list. The queue's rows can be dragged into a new order (press and hold on a phone),
+        /// which needs a collection the list can rearrange.
+        /// </summary>
+        private void ShowItems(List<MediaListItem> items, bool queue)
+        {
+            LvMedia.CanReorderItems = queue;
+            LvMedia.CanDragItems = queue;
+            LvMedia.AllowDrop = queue;
+            LvMedia.ItemsSource = queue ? new System.Collections.ObjectModel.ObservableCollection<MediaListItem>(items) : (object)items;
+        }
+
+        private MediaListItem _dragged;
+
+        private void LvMedia_DragItemsStarting(object sender, DragItemsStartingEventArgs e)
+        {
+            _dragged = _currentTab == "queue" ? e.Items.FirstOrDefault() as MediaListItem : null;
+            if (_dragged == null) e.Cancel = true;
+        }
+
+        private void LvMedia_DragItemsCompleted(ListViewBase sender, DragItemsCompletedEventArgs args)
+        {
+            var item = _dragged;
+            _dragged = null;
+            if (item == null || !(LvMedia.ItemsSource is IList<MediaListItem> rows) || !int.TryParse(item.QueueItemId, out int from)) return;
+            int to = rows.IndexOf(item);
+            if (to >= 0 && to != from) PlexPlayer.Instance.Move(from, to);
+            RefreshQueueInPlace();
+        }
+
+        private void RowRemove_Click(object sender, RoutedEventArgs e)
+        {
+            if (!((sender as FrameworkElement)?.DataContext is MediaListItem item) || !int.TryParse(item.QueueItemId, out int index)) return;
+            PlexPlayer.Instance.RemoveAt(index);
+            RefreshQueueInPlace();
+        }
+
+        /// <summary>Redraws the queue without jumping back to the playing track.</summary>
+        private void RefreshQueueInPlace()
+        {
+            if (_currentTab != "queue") return;
+            var scroller = FindScroller(LvMedia);
+            double offset = scroller?.VerticalOffset ?? 0;
+            ShowItems(_client.QueueItems(), true);
+            if (scroller != null) { LvMedia.UpdateLayout(); scroller.ChangeView(null, offset, null, true); }
+        }
+
+        private static ScrollViewer FindScroller(DependencyObject root)
+        {
+            if (root is ScrollViewer found) return found;
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+            {
+                var inner = FindScroller(VisualTreeHelper.GetChild(root, i));
+                if (inner != null) return inner;
+            }
+            return null;
         }
 
         // SETTINGS
         private void ToggleExclusive_Toggled(object sender, RoutedEventArgs e)
         {
             Services.Audio.ExclusiveOutput.Enabled = ToggleExclusive.IsOn;
+        }
+
+        private void ToggleLdacCast_Toggled(object sender, RoutedEventArgs e)
+        {
+            if (Services.Audio.ExclusiveOutput.ToLdacCast == ToggleLdacCast.IsOn) return;    // set from the stored value
+            Services.Audio.ExclusiveOutput.ToLdacCast = ToggleLdacCast.IsOn;
+            if (!Services.Audio.LdacPhone.Available) return;
+            // Phone: power the adapter and connect to the headphones now, or switch it off (battery).
+            if (ToggleLdacCast.IsOn)
+            {
+                string error = Services.Audio.LdacPhone.Start();
+                if (error != null) TvLdacStatus.Text = error;
+            }
+            else Services.Audio.LdacPhone.Stop();
+            ShowLdacPhone();
+        }
+
+        // ---- LDAC on the phone: the USB Bluetooth adapter, pairing, volume ----
+
+        private DispatcherTimer _ldacTimer;
+
+        private void ShowLdacPhone()
+        {
+            bool phone = Services.Audio.LdacPhone.Available;
+            PanelLdacPhone.Visibility = phone ? Visibility.Visible : Visibility.Collapsed;
+            if (!phone) return;
+            ToggleLdacCast.Header = "LDAC through a USB Bluetooth adapter";
+            TvLdacCastNote.Text = "FLAC goes to your headphones as LDAC (up to 24-bit / 96 kHz) through a USB Bluetooth adapter on the hub, "
+                + "instead of the phone's own sound. Applies from the next album or song you start.";
+            try
+            {
+                var entries = Services.Audio.BluetoothDongle.Find();
+                TvLdacAdapter.Text = entries.Count == 0
+                    ? "ASUS USB-BT500 not seen yet: plug it in"
+                    : string.Join("\n", entries.Select(x => "ASUS USB-BT500: " + x.DriverText));
+                BtnLdacWinUsb.IsEnabled = entries.Any(x => !x.OnWinUsb);
+                BtnLdacBluetooth.IsEnabled = entries.Any(x => x.OnWinUsb);
+            }
+            catch (Exception ex)
+            {
+                TvLdacAdapter.Text = ex.Message;
+                BtnLdacWinUsb.IsEnabled = BtnLdacBluetooth.IsEnabled = false;
+            }
+            SliderLdacVolume.Value = Services.Audio.LdacPhone.Volume;
+            TvLdacVolume.Text = $"Volume {Services.Audio.LdacPhone.Volume}%";
+            UpdateLdacStatus();
+            if (_ldacTimer == null)
+            {
+                _ldacTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+                _ldacTimer.Tick += (s, e) =>
+                {
+                    if (SettingsOverlay.Visibility == Visibility.Visible) UpdateLdacStatus();
+                    else _ldacTimer.Stop();
+                };
+            }
+            _ldacTimer.Start();
+        }
+
+        private void UpdateLdacStatus()
+        {
+            string status = Services.Audio.LdacPhone.Read(out string log);
+            TvLdacStatus.Text = status;
+            var lines = log.TrimEnd('\n').Split('\n');
+            TvLdacLog.Text = string.Join("\n", lines.Skip(Math.Max(0, lines.Length - 8)));
+            UpdateLdacDevices(status);
+            UpdateLdacPaired();
+        }
+
+        public sealed class LdacPairedRow
+        {
+            public string Address { get; set; }
+            public string Title { get; set; }
+            public string Detail { get; set; }
+            public bool CanConnect { get; set; }
+        }
+
+        private string _ldacPairedKey = "";
+
+        private void UpdateLdacPaired()
+        {
+            var paired = Services.Audio.LdacPhone.PairedDevices();
+            string key = string.Join("|", paired.Select(p => p.Address + p.Name + p.Current + p.Connected));
+            if (key == _ldacPairedKey) return;      // unchanged: keep the buttons steady under the finger
+            _ldacPairedKey = key;
+            ListLdacPaired.ItemsSource = paired.Select(p => new LdacPairedRow
+            {
+                Address = p.Address,
+                Title = string.IsNullOrEmpty(p.Name) ? p.Address : p.Name,
+                Detail = (string.IsNullOrEmpty(p.Name) ? "" : p.Address + " · ")
+                    + (p.Connected ? "connected" : p.Current ? "in use, connecting" : "paired"),
+                CanConnect = !p.Current,
+            }).ToList();
+            var visible = paired.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            ListLdacPaired.Visibility = TvLdacPairedHeader.Visibility = visible;
+        }
+
+        private void LdacPairedConnect_Click(object sender, RoutedEventArgs e)
+        {
+            if (!((sender as Button)?.Tag is string address)) return;
+            Services.Audio.LdacPhone.Connect(address);
+            TvLdacStatus.Text = "connecting";
+        }
+
+        private void LdacPairedForget_Click(object sender, RoutedEventArgs e)
+        {
+            if (!((sender as Button)?.Tag is string address)) return;
+            Services.Audio.LdacPhone.Forget(address);
+            _ldacPairedKey = "";
+        }
+
+        public sealed class LdacDeviceRow
+        {
+            public string Address { get; set; }
+            public string Title { get; set; }
+            public string Detail { get; set; }
+        }
+
+        private string _ldacDeviceKey = "";
+
+        // While searching, every device the adapter sees, headphones and speakers first.
+        private void UpdateLdacDevices(string status)
+        {
+            bool searching = status.StartsWith("looking for", StringComparison.OrdinalIgnoreCase);
+            var devices = searching ? Services.Audio.LdacPhone.Devices() : new List<Services.Audio.LdacPhone.Device>();
+            // Paired devices are in the Paired list (with Connect and Unpair); the search list is for new ones.
+            var paired = new HashSet<string>(Services.Audio.LdacPhone.PairedDevices().Select(p => p.Address), StringComparer.OrdinalIgnoreCase);
+            devices = devices.Where(d => !paired.Contains(d.Address)).ToList();
+            string key = string.Join("|", devices.Select(d => d.Address + d.Name));
+            if (key == _ldacDeviceKey) return;      // unchanged: keep the list (and the tap) steady
+            _ldacDeviceKey = key;
+            ListLdacDevices.ItemsSource = devices.Select(d => new LdacDeviceRow
+            {
+                Address = d.Address,
+                Title = string.IsNullOrEmpty(d.Name) ? "(no name)" : d.Name,
+                Detail = d.Address + (d.Audio ? " · headphones or speaker" : ""),
+            }).ToList();
+            ListLdacDevices.Visibility = devices.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void LdacDevice_Click(object sender, ItemClickEventArgs e)
+        {
+            if (!(e.ClickedItem is LdacDeviceRow row)) return;
+            Services.Audio.LdacPhone.Connect(row.Address, row.Title == "(no name)" ? null : row.Title);
+            TvLdacStatus.Text = "connecting to " + row.Title;
+            _ldacDeviceKey = "";
+            ListLdacDevices.ItemsSource = null;
+            ListLdacDevices.Visibility = Visibility.Collapsed;
+        }
+
+        private void LdacWinUsb_Click(object sender, RoutedEventArgs e) => SwitchLdacAdapter(true);
+        private void LdacBluetooth_Click(object sender, RoutedEventArgs e) => SwitchLdacAdapter(false);
+
+        private void SwitchLdacAdapter(bool toWinUsb)
+        {
+            try
+            {
+                if (!toWinUsb) Services.Audio.LdacPhone.Stop();
+                string error = null;
+                foreach (var entry in Services.Audio.BluetoothDongle.Find())
+                    error = error ?? Services.Audio.BluetoothDongle.Switch(entry, toWinUsb);
+                ShowLdacPhone();
+                TvLdacStatus.Text = error ?? "Done. Unplug the adapter and plug it in again.";
+            }
+            catch (Exception ex)
+            {
+                TvLdacStatus.Text = ex.Message;
+            }
+        }
+
+        private void LdacPair_Click(object sender, RoutedEventArgs e)
+        {
+            Services.Audio.LdacPhone.Pair();
+            UpdateLdacStatus();
+        }
+
+        private void SliderLdacVolume_ValueChanged(object sender, Windows.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
+        {
+            int percent = (int)Math.Round(e.NewValue);
+            if (percent == Services.Audio.LdacPhone.Volume) return;
+            Services.Audio.LdacPhone.Volume = percent;
+            if (TvLdacVolume != null) TvLdacVolume.Text = $"Volume {percent}%";
         }
 
         // ---- Hi-res DAC output format ----
@@ -1712,7 +2181,13 @@ namespace PlxFlow.Views
             // Only where Windows lets an app take the sound device for itself: a PC, not a phone.
             PanelExclusive.Visibility = Services.Audio.ExclusiveOutput.Allowed ? Visibility.Visible : Visibility.Collapsed;
             ToggleExclusive.IsOn = Services.Audio.ExclusiveOutput.Enabled;
+            // LDAC: the LdacCast program on a PC, the engine in this app on the phone (ARM package).
+            bool desktop = Windows.System.Profile.AnalyticsInfo.VersionInfo.DeviceFamily == "Windows.Desktop";
+            PanelLdacCast.Visibility = desktop || Services.Audio.LdacPhone.Available ? Visibility.Visible : Visibility.Collapsed;
+            ToggleLdacCast.IsOn = Services.Audio.ExclusiveOutput.ToLdacCast;
+            ShowLdacPhone();
             ToggleHiresCheck.IsOn = HiresCheckOn;
+            ShowEq();
             UpdateDacPanel();
             var wg = Services.WireGuard.WireGuardManager.Instance;
             ToggleWireGuard.IsOn = wg.IsEnabled;
@@ -1806,7 +2281,7 @@ namespace PlxFlow.Views
     {
         public DataTemplate Row { get; set; }
         public DataTemplate Heading { get; set; }
-        protected override DataTemplate SelectTemplateCore(object item) => item is MediaListItem i && i.IsHeading ? Heading : Row;
+        protected override DataTemplate SelectTemplateCore(object item) => item is MediaListItem i && (i.IsHeading || i.IsAction) ? Heading : Row;
         protected override DataTemplate SelectTemplateCore(object item, DependencyObject container) => SelectTemplateCore(item);
     }
 }
