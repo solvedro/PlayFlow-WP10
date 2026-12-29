@@ -4,6 +4,9 @@ A music player for Windows 10 Mobile that plays the music library of your own Pl
 
 PlxFlow is an unofficial, independent client. It is not affiliated with, endorsed by or supported by Plex, Inc. "Plex" is a trademark of Plex, Inc.
 
+> [!WARNING]
+> **Protect your hearing.** A USB DAC can be much louder than the phone's own headphone output at the same volume setting, and Bluetooth LDAC has its own volume in the app's settings, separate from the phone's volume buttons. Either can be much louder than you expect. Check the volume before you put on headphones or earphones. If you are not sure how loud they will be, the first time you play through them keep them away from your ears: start a song, set a low volume, then put them on and raise it slowly.
+
 ## Features
 
 - Sign-in with a link code: the phone shows four characters, you enter them at `plex.tv/link` on another device. No password is typed into the app.
@@ -12,6 +15,10 @@ PlxFlow is an unofficial, independent client. It is not affiliated with, endorse
 - Plays the original file (FLAC, MP3, AAC, ALAC) at its full bit depth and sample rate. A format the phone cannot decode, such as DTS, is converted to FLAC on the fly, not to lossy MP3.
 - Shows each track's quality — bit depth, sample rate and bitrate — and the output device with the exact format it is receiving.
 - Exclusive, bit-perfect output on the desktop where Windows allows it; the phone plays through the shared mixer (Windows 10 Mobile does not allow exclusive mode). On an interop-unlocked phone, an optional setting matches a USB DAC's output format to the track's native rate.
+- LDAC to Bluetooth headphones, up to 24-bit / 96 kHz: on an interop-unlocked phone through a USB Bluetooth adapter on a hub, with search, pairing, connect, unpair and its own volume in settings, and playback that continues with the screen off; on a PC through the LdacCast program. See [LDAC over a USB Bluetooth adapter](#ldac-over-a-usb-bluetooth-adapter).
+- A parametric EQ with several profiles, imported from an AutoEq file or pasted as text. It applies to FLAC files, in every output path (the phone's mixer, exclusive output, LDAC).
+- An optional hi-res check button on the now-playing screen, which tells whether a song is genuine hi-res or upsampled from CD or 48 kHz audio.
+- Playlists kept on the phone, shared to another phone as a QR code (Lists → Scan a shared playlist; both must use the same Plex server).
 - A queue on the phone with shuffle, repeat, seek and background playback with lock-screen controls. The **+** on any song, album, playlist or artist adds it to the end of the queue.
 - Offline downloads: a whole album or playlist, or single songs. Saved music plays from the phone, and when the server is out of reach the library shows what is saved.
 - A built-in WireGuard tunnel, to reach a server at home without a system VPN or Plex remote access.

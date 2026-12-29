@@ -616,6 +616,7 @@
                             <TextBlock x:Name="TvLdacCastNote" Text="FLAC goes to the LdacCast program on this PC, which streams it to your headphones over the USB Bluetooth adapter. Nothing plays from the PC's own speakers. Start LdacCast first. Applies from the next album or song you start."
                                        FontSize="12" Foreground="#6E6E6E" TextWrapping="Wrap"/>
                             <!-- Phone: the LDAC engine runs inside PlxFlow, on a USB Bluetooth adapter switched to WinUSB -->
+                            <TextBlock FontSize="12" Foreground="#A0A0A0" TextWrapping="Wrap" Margin="0,6,0,0"><Run Text="Check the volume first." FontWeight="SemiBold"/><Run Text=" LDAC has its own volume, separate from the phone's volume buttons, and can be much louder than you expect. The first time, start a song with the headphones away from your ears, then set the volume."/></TextBlock>
                             <StackPanel x:Name="PanelLdacPhone" Visibility="Collapsed" Margin="0,8,0,0">
                                 <TextBlock Text="USB Bluetooth adapter" FontSize="12" Foreground="#A0A0A0"/>
                                 <TextBlock x:Name="TvLdacAdapter" Text="" FontSize="13" Foreground="#F2F2F2" TextWrapping="Wrap" Margin="0,2,0,8"/>
@@ -708,6 +709,7 @@
                             <Button x:Name="BtnDacFormat" Content="Change output format" Click="BtnDacFormat_Click" Foreground="#F2F2F2"/>
                             <TextBlock Text="Sets the bit depth and sample rate sent to a USB DAC. The change takes effect after you unplug the DAC and plug it back in. Interop-unlocked phones only."
                                        FontSize="12" Foreground="#6E6E6E" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                            <TextBlock FontSize="12" Foreground="#A0A0A0" TextWrapping="Wrap" Margin="0,6,0,0"><Run Text="Check the volume first." FontWeight="SemiBold"/><Run Text=" A USB DAC can be much louder than the phone's own headphone output at the same setting. The first time, start a song with the headphones away from your ears, then set the volume."/></TextBlock>
                         </StackPanel>
                         <ToggleSwitch x:Name="ToggleWireGuard" Header="WireGuard tunnel" IsOn="False" Foreground="#F2F2F2"
                                       Margin="0,0,0,8" Toggled="ToggleWireGuard_Toggled"/>
