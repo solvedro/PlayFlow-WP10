@@ -48,8 +48,11 @@ namespace PlxFlow.Services.Audio
             set => ApplicationData.Current.LocalSettings.Values["ldaccast_output"] = value;
         }
 
-        /// <summary>Whether FLAC is played by this class at all, to a device or to LdacCast.</summary>
-        public static bool Active => ToLdacCast || (Enabled && Allowed);
+        /// <summary>Set while playing to an AirPlay receiver: every track then goes there, as 16-bit / 44.1 kHz.</summary>
+        public static AirPlay.RaopSession AirPlayTarget { get; set; }
+
+        /// <summary>Whether FLAC is played by this class at all, to a device, to LdacCast or to AirPlay.</summary>
+        public static bool Active => AirPlayTarget != null || ToLdacCast || (Enabled && Allowed);
 
         private static bool _watching;
 
@@ -106,13 +109,19 @@ namespace PlxFlow.Services.Audio
 
         /// <summary>True when this track goes to LdacCast rather than a sound device.</summary>
         public bool ViaLdacCast { get; private set; }
+        /// <summary>True when this track goes to an AirPlay receiver.</summary>
+        public bool ViaAirPlay => _airPlay != null;
+        private AirPlay.RaopSession _airPlay;
+        /// <summary>AirPlay: true when this track follows one that ran out, so it joins the stream without a flush.</summary>
+        public bool ContinuesStream { get; set; }
 
         public void Start(Uri file, double atSeconds)
         {
             if (atSeconds > 0) _seekTo = atSeconds;
-            ViaLdacCast = ToLdacCast;
+            _airPlay = AirPlayTarget;
+            ViaLdacCast = _airPlay == null && ToLdacCast;
             var ignored = FillAsync(file, _source, _cancel.Token);
-            var thread = new Task(ViaLdacCast ? (Action)RunLdacCast : Run, TaskCreationOptions.LongRunning);
+            var thread = new Task(ViaLdacCast || ViaAirPlay ? (Action)RunLdacCast : Run, TaskCreationOptions.LongRunning);
             thread.Start();
         }
 
@@ -285,14 +294,27 @@ namespace PlxFlow.Services.Audio
         private static ILdacSink OpenSink(int rate, int channels, int bits) =>
             LdacPhone.Available ? new PhoneSink(rate, channels, bits) : (ILdacSink)new SocketSink(rate, channels, bits);
 
+        /// <summary>AirPlay: the session outlives the track, so closing this does not stop the receiver.</summary>
+        private sealed class AirPlaySink : ILdacSink
+        {
+            private readonly AirPlay.RaopSession _session;
+            public AirPlaySink(AirPlay.RaopSession session) { _session = session; }
+            public bool Write(byte[] data, int count) { _session.Write(data, count); return true; }
+            public bool Link(out int rate, out int kbps) { rate = kbps = 0; return false; }
+            public void Dispose() { }
+        }
+
         /// <summary>
-        /// Decodes the track and streams it to LDAC. Pausing and seeking open the sink again, which drops
-        /// what it still holds; on the phone they also interrupt a write waiting for room.
+        /// Decodes the track and streams it to LDAC or AirPlay. Pausing and seeking drop what the sink
+        /// still holds (LDAC: by opening it again; AirPlay: a flush); on the phone they also interrupt
+        /// a write waiting for room.
         /// </summary>
         private void RunLdacCast()
         {
             ILdacSink sink = null;
-            SilentKeepAlive keepAlive = LdacPhone.Available ? new SilentKeepAlive(this) : null;
+            var airPlay = _airPlay;
+            // On the phone the app only keeps running with the screen off while it plays something itself.
+            SilentKeepAlive keepAlive = LdacPhone.Available || airPlay != null ? new SilentKeepAlive(this) : null;
             bool everStarted = false;
             try
             {
@@ -301,24 +323,34 @@ namespace PlxFlow.Services.Audio
                 _rate = decoder.SampleRate;
                 _totalFrames = decoder.TotalSamples;
                 int channels = decoder.Channels;
-                if (channels > 2) throw new NotSupportedException("LDAC takes mono or stereo music");
+                if (channels > 2) throw new NotSupportedException(airPlay != null ? "AirPlay takes mono or stereo music" : "LDAC takes mono or stereo music");
                 int bits = decoder.BitsPerSample <= 16 ? 16 : decoder.BitsPerSample <= 24 ? 24 : 32;
                 int shift = bits - decoder.BitsPerSample;
                 int bytesPerFrame = channels * bits / 8;
 
-                sink = OpenSink(_rate, channels, bits);
+                // AirPlay takes 16-bit stereo at 44.1 kHz only; anything else is converted here.
+                Resampler resampler = airPlay != null ? new Resampler(_rate, AirPlay.RaopSession.Rate, channels, decoder.BitsPerSample) : null;
+                // A skip or a jump: drop what the receiver still holds of the track before.
+                if (airPlay != null && !ContinuesStream) airPlay.Flush();
+                sink = airPlay != null ? new AirPlaySink(airPlay) : OpenSink(_rate, channels, bits);
                 // LDAC carries up to 24 bits; LdacCast keeps the music's own depth below that
                 int linkBits = Math.Min(decoder.BitsPerSample, 24);
                 int linkTick = 0;
                 double khz = _rate / 1000.0;
-                FormatText = $"LDAC · {bits}-bit / {(khz == Math.Floor(khz) ? khz.ToString("0") : khz.ToString("0.0"))} kHz";
+                string khzText = khz == Math.Floor(khz) ? khz.ToString("0") : khz.ToString("0.0");
+                if (airPlay != null)
+                    FormatText = "AirPlay · ALAC 16-bit / 44.1 kHz" +
+                                 (_rate != AirPlay.RaopSession.Rate || decoder.BitsPerSample > 16 ? $" · from {decoder.BitsPerSample}-bit / {khzText} kHz" : "");
+                else
+                    FormatText = $"LDAC · {bits}-bit / {khzText} kHz";
                 Changed?.Invoke();
 
                 byte[] pack = new byte[0];
                 EqProcessor eq = null;
                 long baseFrame = 0, written = 0, skip = 0;
                 bool pauseSeen = false;
-                long latencyFrames = (long)(LdacCastLatencySec * _rate);
+                double latencySec = airPlay != null ? AirPlay.RaopSession.LatencySec : LdacCastLatencySec;
+                long latencyFrames = (long)(latencySec * _rate);
 
                 while (!_stop)
                 {
@@ -333,9 +365,14 @@ namespace PlxFlow.Services.Audio
                         written = 0;
                         Interlocked.Exchange(ref _positionFrames, baseFrame);
                         eq?.Reset();
-                        sink.Dispose();
-                        sink = null;
-                        sink = OpenSink(_rate, channels, bits);    // drops what was held from before
+                        resampler?.Reset();
+                        if (airPlay != null) airPlay.Flush();       // drops what the receiver held from before
+                        else
+                        {
+                            sink.Dispose();
+                            sink = null;
+                            sink = OpenSink(_rate, channels, bits);    // drops what was held from before
+                        }
                     }
 
                     if (_paused)
@@ -347,7 +384,7 @@ namespace PlxFlow.Services.Audio
                     }
                     pauseSeen = false;
 
-                    if (++linkTick % 32 == 0) UpdateLink(sink, linkBits);
+                    if (airPlay == null && ++linkTick % 32 == 0) UpdateLink(sink, linkBits);
 
                     if (!decoder.ReadFrame()) break;
                     int count = decoder.BlockSize;
@@ -361,9 +398,15 @@ namespace PlxFlow.Services.Audio
                     else if (eq == null || eq.Profile != wanted) eq = new EqProcessor(wanted, _rate, channels, decoder.BitsPerSample);
                     eq?.Process(decoder.Samples, from, count);
 
-                    if (pack.Length < n * bytesPerFrame) pack = new byte[count * bytesPerFrame];
-                    Pack(decoder.Samples, from, n, channels, bits, shift, pack);
-                    if (!sink.Write(pack, n * bytesPerFrame))
+                    int bytes;
+                    if (resampler != null) bytes = resampler.Process(decoder.Samples, from, n, ref pack);
+                    else
+                    {
+                        if (pack.Length < n * bytesPerFrame) pack = new byte[count * bytesPerFrame];
+                        Pack(decoder.Samples, from, n, channels, bits, shift, pack);
+                        bytes = n * bytesPerFrame;
+                    }
+                    if (!sink.Write(pack, bytes))
                     {
                         // Interrupted (pause, seek, stop). If that was handled already and the new feed got
                         // the interrupt, reopen where we are rather than decode into a dead feed.
@@ -375,8 +418,10 @@ namespace PlxFlow.Services.Audio
                     Interlocked.Exchange(ref _positionFrames, baseFrame + Math.Max(0, written - latencyFrames));
                 }
 
-                // Let the headphones play what is still held before the next track starts.
-                for (int waited = 0; !_stop && waited < (int)(LdacCastLatencySec * 1000); waited += 20)
+                // Let the headphones play what is still held before the next track starts. AirPlay goes
+                // straight on, so the next track joins the same stream without a gap.
+                int tailMs = airPlay != null ? 0 : (int)(LdacCastLatencySec * 1000);
+                for (int waited = 0; !_stop && waited < tailMs; waited += 20)
                 {
                     _idle.Wait(20);
                     Interlocked.Exchange(ref _positionFrames, baseFrame + Math.Max(0, written - latencyFrames + (long)(waited / 1000.0 * _rate)));

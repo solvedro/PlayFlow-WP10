@@ -651,17 +651,26 @@ namespace PlxFlow.Services
 
         private Uri StreamUri(PlexTrack track) => DownloadStore.Instance.LocalFile(track.RatingKey) ?? RemoteStreamUri(track);
 
-        private Uri RemoteStreamUri(PlexTrack track)
+        private Uri RemoteStreamUri(PlexTrack track) => RemoteStreamUri(track, track.NeedsConversion);
+
+        private Uri RemoteStreamUri(PlexTrack track, bool convert)
         {
             var wg = WireGuard.WireGuardManager.Instance;
-            string server = ServerStreamUri(track).AbsoluteUri;
-            return new Uri(track.NeedsConversion ? wg.FlacRelayUrl(server) : wg.ProxyUrl(server));
+            string server = ServerStreamUri(track, convert).AbsoluteUri;
+            return new Uri(convert ? wg.FlacRelayUrl(server) : wg.ProxyUrl(server));
         }
 
-        private Uri ServerStreamUri(PlexTrack track)
+        /// <summary>
+        /// What the phone decodes for AirPlay: FLAC as it is (a downloaded copy when there is one), and
+        /// everything else (MP3, AAC, ...) converted by the server to FLAC, since only FLAC is decoded here.
+        /// </summary>
+        public Uri AirPlayStreamUri(PlexTrack track) =>
+            track.Container == "flac" ? StreamUri(track) : RemoteStreamUri(track, true);
+
+        private Uri ServerStreamUri(PlexTrack track, bool convert)
         {
             string token = Uri.EscapeDataString(_serverToken);
-            if (!track.NeedsConversion) return new Uri($"{_baseUrl}{track.PartKey}?X-Plex-Token={token}");
+            if (!convert) return new Uri($"{_baseUrl}{track.PartKey}?X-Plex-Token={token}");
 
             // Lossless, in stereo. The server only makes FLAC as HLS (over plain HTTP it answers with MP3
             // whatever is asked), so this address is a playlist; HlsFlac turns it back into one .flac stream.

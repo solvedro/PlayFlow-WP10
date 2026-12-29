@@ -52,6 +52,9 @@ namespace PlxFlow.Services
         private Cast.CastPlayer _cast;
         private bool _castShuffle;
         private string _castNote = "";       // why the last cast ended or failed, shown under the track
+        // AirPlay: the queue plays here as usual, but the engine sends the sound to this receiver.
+        private AirPlay.RaopSession _airPlay;
+        private bool _airPlayContinues;      // the next track follows one that ran out: no flush
 
         private async System.Threading.Tasks.Task LoadQualityAsync(PlexTrack track)
         {
@@ -301,9 +304,19 @@ namespace PlxFlow.Services
             if (track == null) return;
             _ownPlaying = true;
 
-            // Converted tracks arrive as FLAC too.
+            // Converted tracks arrive as FLAC too; for AirPlay everything does.
             bool flac = track.Container == "flac" || track.NeedsConversion;
-            if (flac && ExclusiveOutput.Active && !_notExclusive.Contains(track.RatingKey))
+            if (_airPlay != null)
+            {
+                _lastOutputError = "";
+                var engine = new ExclusiveOutput { ContinuesStream = _airPlayContinues };
+                _airPlayContinues = false;
+                _engine = engine;
+                engine.Changed += () => StateChanged?.Invoke();
+                engine.Finished += outcome => OnUi(() => EngineFinished(engine, outcome));
+                engine.Start(PlexClient.Instance.AirPlayStreamUri(track), atSeconds);
+            }
+            else if (flac && ExclusiveOutput.Active && !_notExclusive.Contains(track.RatingKey))
             {
                 _lastOutputError = "";
                 var engine = new ExclusiveOutput();
@@ -369,9 +382,10 @@ namespace PlxFlow.Services
                 if (engine != _engine) return;
                 if (outcome == ExclusiveOutput.Outcome.Ended)
                 {
+                    _airPlayContinues = _airPlay != null;   // the receiver still plays the last 2 s: no flush
                     Advance(true);
                 }
-                else if (outcome == ExclusiveOutput.Outcome.CouldNotStart && !engine.ViaLdacCast)
+                else if (outcome == ExclusiveOutput.Outcome.CouldNotStart && !engine.ViaLdacCast && !engine.ViaAirPlay)
                 {
                     // Not a format the device takes, or the device is busy: this track goes through Windows.
                     _lastOutputError = engine.Error;
@@ -803,10 +817,82 @@ namespace PlxFlow.Services
 
         // ------------------------------------------------------------ Casting
 
-        public bool IsCasting => _cast != null;
-        public string CastDeviceName => _cast?.Device.Name ?? "";
-        public double CastVolume => _cast?.Volume ?? -1;
-        public void SetCastVolume(double level) => _cast?.SetVolume(level);
+        public bool IsCasting => _cast != null || _airPlay != null;
+        public string CastDeviceName => _cast?.Device.Name ?? _airPlay?.Device.Name ?? "";
+        public double CastVolume => _cast?.Volume ?? _airPlay?.Volume ?? -1;
+
+        public void SetCastVolume(double level)
+        {
+            _cast?.SetVolume(level);
+            var airPlay = _airPlay;
+            if (airPlay != null) { var ignored = Task.Run(() => airPlay.SetVolumeAsync(level)); }
+        }
+
+        // Where a new AirPlay session starts: low, since the speaker's own level is unknown.
+        private const double AirPlayStartVolume = 0.3;
+
+        /// <summary>
+        /// Moves playback to an AirPlay receiver: this phone keeps running the queue and sends the
+        /// sound there, from the current track and position. Returns why it failed, or null.
+        /// </summary>
+        public async Task<string> AirPlayToAsync(AirPlay.AirPlayDevice device)
+        {
+            if (_airPlay != null && _airPlay.Device.Id == device.Id) return null;
+            if (_cast != null) await StopCastingAsync(false);
+            else if (_airPlay != null) await StopAirPlayAsync(false, "");
+
+            AirPlay.RaopSession session;
+            try { session = await Task.Run(() => AirPlay.RaopSession.ConnectAsync(device, AirPlayStartVolume)); }
+            catch (Exception ex) { return $"Could not connect to {device.Name}: {ex.Message}"; }
+
+            var tracks = _tracks.ToList();
+            int index = CurrentIndex;
+            double position = PositionSec;
+            bool playing = IsPlaying;
+            Clear();
+            _castNote = "";
+            session.Ended += reason => OnUi(() => { if (_airPlay == session) { var ignored = StopAirPlayAsync(true, reason); } });
+            _airPlay = session;
+            ExclusiveOutput.AirPlayTarget = session;
+            if (tracks.Count > 0 && _streamUri != null)
+            {
+                Play(tracks, Math.Max(0, index), _streamUri, _resolveImage);
+                if (position > 1) Seek(position);
+                if (!playing && IsPlaying) PlayPause();
+            }
+            StateChanged?.Invoke();
+            return null;
+        }
+
+        /// <summary>Brings the sound back to the phone, paused where it was.</summary>
+        private async Task StopAirPlayAsync(bool lost, string reason)
+        {
+            var session = _airPlay;
+            if (session == null) return;
+            var tracks = _tracks.ToList();
+            int index = CurrentIndex;
+            double position = PositionSec;
+            Clear();                                    // ends the engine before the session goes
+            _airPlay = null;
+            ExclusiveOutput.AirPlayTarget = null;
+            _castNote = lost ? reason : "";
+            StateChanged?.Invoke();
+            if (!lost) await Task.WhenAny(Task.Run(() => session.StopAsync()), Task.Delay(3000));
+            else session.Dispose();
+            if (tracks.Count == 0 || _streamUri == null) { StateChanged?.Invoke(); return; }
+            try
+            {
+                Play(tracks, Math.Max(0, index), _streamUri, _resolveImage);
+                if (_own) { if (_ownPlaying) PlayPause(); }
+                else _player.Pause();
+                if (position > 1) Seek(position);
+                UpdateSystemControls();
+            }
+            finally
+            {
+                StateChanged?.Invoke();
+            }
+        }
 
         /// <summary>
         /// Moves playback to a Cast device: the queue goes to it from the current track and position,
@@ -865,6 +951,7 @@ namespace PlxFlow.Services
         /// <summary>Brings playback back to the phone, paused at the track and position the TV was at.</summary>
         public async Task StopCastingAsync(bool lost = false, string reason = "")
         {
+            if (_airPlay != null) { await StopAirPlayAsync(lost, reason); return; }
             var cast = _cast;
             if (cast == null) return;
             int index = CurrentIndex;
@@ -915,6 +1002,7 @@ namespace PlxFlow.Services
                 string state = cast.Reconnecting ? "reconnecting" : cast.Error.Length > 0 ? cast.Error : cast.IsBuffering ? "loading" : cast.Note;
                 player.CastText = "Casting to " + cast.Device.Name + (state.Length > 0 ? " \u00B7 " + state : "");
             }
+            else if (_airPlay != null) player.CastText = "AirPlay to " + _airPlay.Device.Name;
             else if (_castNote.Length > 0) player.CastText = _castNote;
             if (track == null) return player;
             if (cast != null)

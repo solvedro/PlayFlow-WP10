@@ -461,41 +461,60 @@ namespace PlxFlow.Views
                 UpdateNowPlayingUI(PlexPlayer.Instance.Snapshot());
                 return;
             }
-            string problem = _client.CastProblem();
-            if (problem != null) { ShowNotice(problem); return; }
-
-            // Devices appear in the list as they answer.
             var list = new ListView { SelectionMode = ListViewSelectionMode.None, IsItemClickEnabled = true, MaxHeight = 360 };
-            var status = new TextBlock { Text = "Looking for Cast devices on this Wi-Fi\u2026", FontSize = 13, Foreground = new SolidColorBrush(Color.FromArgb(255, 160, 160, 160)), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) };
+            var status = new TextBlock { Text = "Looking for Chromecast and AirPlay devices on this Wi-Fi\u2026", FontSize = 13, Foreground = new SolidColorBrush(Color.FromArgb(255, 160, 160, 160)), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) };
             var panel = new StackPanel();
             panel.Children.Add(status);
             panel.Children.Add(list);
-            var dialog = new ContentDialog { Title = "Cast to", Content = panel, SecondaryButtonText = "Cancel" };
-            Services.Cast.CastDevice chosen = null;
-            list.ItemClick += (s, a) => { chosen = (Services.Cast.CastDevice)((FrameworkElement)a.ClickedItem).Tag; dialog.Hide(); };
+            var dialog = new ContentDialog { Title = "Play on", Content = panel, SecondaryButtonText = "Cancel" };
+            object chosen = null;
+            list.ItemClick += (s, a) => { chosen = ((FrameworkElement)a.ClickedItem).Tag; dialog.Hide(); };
+
+            void AddRow(object device, string name, string detail, bool usable)
+            {
+                var row = new StackPanel { Tag = device, Margin = new Thickness(0, 8, 0, 8), Opacity = usable ? 1 : 0.5 };
+                row.Children.Add(new TextBlock { Text = name, FontSize = 15, Foreground = new SolidColorBrush(Color.FromArgb(255, 242, 242, 242)), TextTrimming = TextTrimming.CharacterEllipsis });
+                row.Children.Add(new TextBlock { Text = detail, FontSize = 12, Foreground = new SolidColorBrush(Color.FromArgb(255, 110, 110, 110)), TextTrimming = TextTrimming.CharacterEllipsis });
+                list.Items.Add(row);
+            }
 
             dialog.Opened += async (s, a) =>
             {
-                List<Services.Cast.CastDevice> devices;
-                try { devices = await Services.Cast.CastDiscovery.FindAsync(4000); }
-                catch (Exception ex) { status.Text = "Could not search the network: " + ex.Message; return; }
-                foreach (var device in devices)
-                {
-                    var row = new StackPanel { Tag = device, Margin = new Thickness(0, 8, 0, 8) };
-                    row.Children.Add(new TextBlock { Text = device.Name, FontSize = 15, Foreground = new SolidColorBrush(Color.FromArgb(255, 242, 242, 242)), TextTrimming = TextTrimming.CharacterEllipsis });
-                    if (device.Model.Length > 0)
-                        row.Children.Add(new TextBlock { Text = device.Model, FontSize = 12, Foreground = new SolidColorBrush(Color.FromArgb(255, 110, 110, 110)) });
-                    list.Items.Add(row);
-                }
-                status.Text = devices.Count > 0 ? "Pick a device"
-                    : "No Cast devices found. The TV must be on and on the same Wi-Fi as this phone.";
+                var castSearch = Services.Cast.CastDiscovery.FindAsync(4000);
+                var airPlaySearch = Services.AirPlay.AirPlayDiscovery.FindAsync(4000);
+                List<Services.Cast.CastDevice> casts = null;
+                List<Services.AirPlay.AirPlayDevice> airPlays = null;
+                string error = null;
+                try { casts = await castSearch; } catch (Exception ex) { error = ex.Message; }
+                try { airPlays = await airPlaySearch; } catch (Exception ex) { error = error ?? ex.Message; }
+                foreach (var device in casts ?? new List<Services.Cast.CastDevice>())
+                    AddRow(device, device.Name, "Chromecast" + (device.Model.Length > 0 ? " \u00B7 " + device.Model : ""), true);
+                foreach (var device in airPlays ?? new List<Services.AirPlay.AirPlayDevice>())
+                    AddRow(device, device.Name, "AirPlay" + (device.Problem.Length > 0 ? " \u00B7 " + device.Problem
+                                                             : device.Model.Length > 0 ? " \u00B7 " + device.Model : ""), device.Problem.Length == 0);
+                status.Text = list.Items.Count > 0 ? "Pick a device"
+                    : error != null ? "Could not search the network: " + error
+                    : "Nothing found. The TV or speaker must be on and on the same Wi-Fi as this phone.";
             };
             await dialog.ShowAsync();
-            if (chosen == null) return;
 
-            ShowNotice("Connecting to " + chosen.Name + "\u2026");
-            string error = await playerSvc.CastToAsync(chosen);
-            if (error != null) ShowNotice(error);
+            string failed;
+            if (chosen is Services.Cast.CastDevice cast)
+            {
+                string problem = _client.CastProblem();
+                if (problem != null) { ShowNotice(problem); return; }
+                ShowNotice("Connecting to " + cast.Name + "\u2026");
+                failed = await playerSvc.CastToAsync(cast);
+            }
+            else if (chosen is Services.AirPlay.AirPlayDevice airPlay)
+            {
+                if (airPlay.Problem.Length > 0) { ShowNotice(airPlay.Name + " " + airPlay.Problem); return; }
+                ShowNotice("Connecting to " + airPlay.Name + "\u2026");
+                failed = await playerSvc.AirPlayToAsync(airPlay);
+            }
+            else return;
+            if (failed != null) ShowNotice(failed);
+            UpdateNowPlayingUI(PlexPlayer.Instance.Snapshot());
         }
 
         private int _noticeGeneration;
@@ -840,6 +859,12 @@ namespace PlxFlow.Views
         /// <summary>The line under the track details: the output device and its format, when this phone is playing.</summary>
         private void UpdateOutputBadge()
         {
+            if (_exclusiveFormat.StartsWith("AirPlay", StringComparison.Ordinal))
+            {
+                // What the receiver gets, and from what when it was converted here.
+                TvOutputBadge.Text = _exclusiveFormat + EqSuffix;
+                return;
+            }
             if (_castText.Length > 0)
             {
                 // Casting: the TV plays the file itself; the phone shows nothing about its own output.
