@@ -103,6 +103,8 @@ namespace PlxFlow.Models
         public string ExclusiveNote { get; set; } = "";
         /// <summary>The EQ profile applied to this track, when one is.</summary>
         public string EqName { get; set; } = "";
+        /// <summary>Set while casting, or right after a cast ended: "Casting to Living room TV · original file".</summary>
+        public string CastText { get; set; } = "";
         public string RepeatMode { get; set; } = "off";
         public bool ShuffleEnabled { get; set; }
     }

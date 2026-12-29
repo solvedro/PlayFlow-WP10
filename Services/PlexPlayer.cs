@@ -48,6 +48,11 @@ namespace PlxFlow.Services
         private string _lastOutputError = "";
         private PlexTrack _qualityAsked;
 
+        // Casting: the queue runs on a Cast receiver (a Google TV, ...), steered from here.
+        private Cast.CastPlayer _cast;
+        private bool _castShuffle;
+        private string _castNote = "";       // why the last cast ended or failed, shown under the track
+
         private async System.Threading.Tasks.Task LoadQualityAsync(PlexTrack track)
         {
             await PlexClient.Instance.LoadQualityAsync(track);
@@ -68,7 +73,7 @@ namespace PlxFlow.Services
             };
             _player.SystemMediaTransportControls.ButtonPressed += (s, e) =>
             {
-                if (!_own) return;
+                if (!_own && _cast == null) return;
                 var button = e.Button;
                 OnUi(() =>
                 {
@@ -99,6 +104,8 @@ namespace PlxFlow.Services
         {
             get
             {
+                var cast = _cast;
+                if (cast != null) { var track = cast.CurrentTrack; return track == null ? -1 : _tracks.IndexOf(track); }
                 if (_own) lock (_gate) return _at >= 0 && _at < _order.Count ? _order[_at] : -1;
                 if (_list == null) return -1;
                 uint index = _list.CurrentItemIndex;
@@ -111,12 +118,14 @@ namespace PlxFlow.Services
             get { int i = CurrentIndex; return i >= 0 && i < _tracks.Count ? _tracks[i] : null; }
         }
 
-        public bool IsPlaying => _own ? _ownPlaying : _player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing;
+        public bool IsPlaying => _cast != null ? _cast.IsPlaying : _own ? _ownPlaying : _player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing;
 
         public double PositionSec
         {
             get
             {
+                var cast = _cast;
+                if (cast != null) return cast.PositionSec;
                 if (!_own) return _player.PlaybackSession.Position.TotalSeconds;
                 var engine = _engine;
                 if (engine != null) return engine.PositionSec;
@@ -125,7 +134,7 @@ namespace PlxFlow.Services
             }
         }
 
-        private bool HasQueue => _own ? _tracks.Count > 0 : _list != null;
+        private bool HasQueue => _cast != null || _own ? _tracks.Count > 0 : _list != null;
 
         /// <summary>Replaces the queue and starts playing at <paramref name="startIndex"/>.</summary>
         public void Play(IList<PlexTrack> tracks, int startIndex, Func<PlexTrack, Uri> streamUri, Func<string, string> resolveImage)
@@ -135,6 +144,14 @@ namespace PlxFlow.Services
             _resolveImage = resolveImage;
             _streamUri = streamUri;
             int start = Math.Max(0, Math.Min(startIndex, tracks.Count - 1));
+
+            if (_cast != null)
+            {
+                _tracks.AddRange(tracks);
+                _castShuffle = false;
+                CastLoad(start, 0, true);
+                return;
+            }
 
             // Exclusive output and the EQ both need the samples, so the queue is played track by track here.
             if (ExclusiveOutput.Active || Eq.Active != null)
@@ -173,6 +190,13 @@ namespace PlxFlow.Services
         /// <summary>Adds tracks to the end of the queue; with nothing queued it starts playing them.</summary>
         public void Append(IList<PlexTrack> tracks, Func<PlexTrack, Uri> streamUri, Func<string, string> resolveImage)
         {
+            if (_cast != null && _tracks.Count > 0)
+            {
+                _tracks.AddRange(tracks);
+                _cast.Append(tracks);
+                StateChanged?.Invoke();
+                return;
+            }
             if (!HasQueue)
             {
                 Play(tracks, 0, streamUri, resolveImage);
@@ -204,6 +228,13 @@ namespace PlxFlow.Services
                 return;
             }
             int at = current + 1;
+            if (_cast != null)
+            {
+                _tracks.InsertRange(at, tracks);
+                _cast.InsertNext(tracks);
+                StateChanged?.Invoke();
+                return;
+            }
             if (_own)
             {
                 lock (_gate)
@@ -388,7 +419,7 @@ namespace PlxFlow.Services
                 controls.IsEnabled = track != null;
                 if (track == null) return;
                 controls.IsPlayEnabled = controls.IsPauseEnabled = controls.IsNextEnabled = controls.IsPreviousEnabled = true;
-                controls.PlaybackStatus = _ownPlaying ? MediaPlaybackStatus.Playing : MediaPlaybackStatus.Paused;
+                controls.PlaybackStatus = (_cast != null ? _cast.IsPlaying : _ownPlaying) ? MediaPlaybackStatus.Playing : MediaPlaybackStatus.Paused;
                 var display = controls.DisplayUpdater;
                 display.Type = MediaPlaybackType.Music;
                 display.MusicProperties.Title = track.Title;
@@ -408,6 +439,15 @@ namespace PlxFlow.Services
         {
             if (!HasQueue || index < 0 || index >= _tracks.Count) return;
             if (_tracks.Count == 1) { Clear(); return; }
+            if (_cast != null)
+            {
+                var track = _tracks[index];
+                if (index == CurrentIndex) _cast.Jump(1);
+                _tracks.RemoveAt(index);
+                _cast.Remove(track);
+                StateChanged?.Invoke();
+                return;
+            }
             if (_own)
             {
                 lock (_gate)
@@ -455,6 +495,15 @@ namespace PlxFlow.Services
             if (!HasQueue || from < 0 || to < 0 || from >= _tracks.Count || to >= _tracks.Count || from == to) return;
             int current = CurrentIndex;
             int Moved(int k) => k == from ? to : from < to && k > from && k <= to ? k - 1 : from > to && k >= to && k < from ? k + 1 : k;
+            if (_cast != null)
+            {
+                var track = _tracks[from];
+                _tracks.RemoveAt(from);
+                _tracks.Insert(to, track);
+                if (!_castShuffle) _cast.Move(track, to + 1 < _tracks.Count ? _tracks[to + 1] : null);
+                StateChanged?.Invoke();
+                return;
+            }
             if (_own)
             {
                 lock (_gate)
@@ -494,6 +543,13 @@ namespace PlxFlow.Services
 
         public void Clear()
         {
+            if (_cast != null)
+            {
+                _cast.Clear();
+                _tracks.Clear();
+                StateChanged?.Invoke();
+                return;
+            }
             lock (_gate)
             {
                 if (_own)
@@ -518,6 +574,13 @@ namespace PlxFlow.Services
         {
             if (!HasQueue) return;
             int press = ++_presses;
+            if (_cast != null)
+            {
+                _cast.PlayPause();
+                UpdateSystemControls();
+                StateChanged?.Invoke();
+                return;
+            }
             if (_own)
             {
                 lock (_gate)
@@ -577,6 +640,7 @@ namespace PlxFlow.Services
 
         public void Next()
         {
+            if (_cast != null) { _cast.Jump(1); return; }
             if (_own) { lock (_gate) if (_tracks.Count > 0) Advance(false); return; }
             _list?.MoveNext();
         }
@@ -586,6 +650,7 @@ namespace PlxFlow.Services
         {
             if (!HasQueue) return;
             if (PositionSec > 4) { Seek(0); return; }
+            if (_cast != null) { _cast.Jump(-1); return; }
             if (_own)
             {
                 lock (_gate)
@@ -601,6 +666,11 @@ namespace PlxFlow.Services
         public void JumpTo(int index)
         {
             if (!HasQueue || index < 0 || index >= _tracks.Count) return;
+            if (_cast != null)
+            {
+                if (!_cast.JumpTo(_tracks[index])) CastLoad(index, 0, true);
+                return;
+            }
             if (_own)
             {
                 lock (_gate)
@@ -624,7 +694,7 @@ namespace PlxFlow.Services
         /// </summary>
         public async Task<bool> ReapplyFormatAsync(int idleGapMs = 1500)
         {
-            if (_own || _list == null) return false;      // exclusive path is not used on the phone
+            if (_cast != null || _own || _list == null) return false;      // exclusive path is not used on the phone
             return await ReopenListAsync((int)_list.CurrentItemIndex, _player.PlaybackSession.Position.TotalSeconds, idleGapMs);
         }
 
@@ -661,6 +731,7 @@ namespace PlxFlow.Services
         {
             if (!HasQueue) return;
             seconds = Math.Max(0, seconds);
+            if (_cast != null) { _cast.Seek(seconds); return; }
             if (_own)
             {
                 lock (_gate)
@@ -688,6 +759,13 @@ namespace PlxFlow.Services
 
         public void SetShuffle(bool enabled)
         {
+            if (_cast != null)
+            {
+                _castShuffle = enabled;
+                _cast.SetShuffle(enabled, _tracks);
+                StateChanged?.Invoke();
+                return;
+            }
             if (_own)
             {
                 lock (_gate)
@@ -718,9 +796,109 @@ namespace PlxFlow.Services
         public void SetRepeat(string mode)
         {
             _repeat = mode;
+            _cast?.SetRepeat(mode);
             if (_list != null) _list.AutoRepeatEnabled = mode == "all";
             StateChanged?.Invoke();
         }
+
+        // ------------------------------------------------------------ Casting
+
+        public bool IsCasting => _cast != null;
+        public string CastDeviceName => _cast?.Device.Name ?? "";
+        public double CastVolume => _cast?.Volume ?? -1;
+        public void SetCastVolume(double level) => _cast?.SetVolume(level);
+
+        /// <summary>
+        /// Moves playback to a Cast device: the queue goes to it from the current track and position,
+        /// and the phone stops playing. Returns why it failed, or null.
+        /// </summary>
+        public async Task<string> CastToAsync(Cast.CastDevice device)
+        {
+            string problem = PlexClient.Instance.CastProblem();
+            if (problem != null) return problem;
+            if (_cast != null)
+            {
+                if (_cast.Device.Id == device.Id) return null;
+                await StopCastingAsync(false);
+            }
+
+            Cast.CastPlayer cast;
+            try { cast = await Cast.CastPlayer.ConnectAsync(device, PlexClient.Instance.CastMedia); }
+            catch (Exception ex) { return $"Could not connect to {device.Name}: {ex.Message}"; }
+
+            // Take the queue over from the phone's own playback.
+            var tracks = _tracks.ToList();
+            int index = CurrentIndex;
+            double position = PositionSec;
+            bool playing = IsPlaying || index < 0;
+            Clear();
+            _tracks.AddRange(tracks);
+            _player.CommandManager.IsEnabled = false;   // the lock-screen controls are driven from here
+            _castNote = "";
+            _castShuffle = false;
+            cast.Changed += () => StateChanged?.Invoke();
+            cast.Restart += () => OnUi(() => { if (_cast == cast) CastLoad(Math.Max(0, CurrentIndex), 0, true); });
+            cast.Ended += reason => OnUi(() => { if (_cast == cast) { var ignored = StopCastingAsync(true, reason); } });
+            _cast = cast;
+            if (_tracks.Count > 0) CastLoad(Math.Max(0, index), position, playing);
+            UpdateSystemControls();
+            StateChanged?.Invoke();
+            return null;
+        }
+
+        /// <summary>Hands the queue to the TV from <paramref name="index"/> (in the queue as shown).</summary>
+        private void CastLoad(int index, double position, bool play)
+        {
+            var cast = _cast;
+            if (cast == null || _tracks.Count == 0) return;
+            index = Math.Max(0, Math.Min(index, _tracks.Count - 1));
+            var tracks = _tracks.ToList();
+            var ignored = Task.Run(async () =>
+            {
+                try { await cast.LoadAsync(tracks, index, position, play, _repeat); }
+                catch (Exception) { }
+                StateChanged?.Invoke();
+            });
+            StateChanged?.Invoke();
+        }
+
+        /// <summary>Brings playback back to the phone, paused at the track and position the TV was at.</summary>
+        public async Task StopCastingAsync(bool lost = false, string reason = "")
+        {
+            var cast = _cast;
+            if (cast == null) return;
+            int index = CurrentIndex;
+            double position = cast.PositionSec;
+            _cast = null;
+            _castNote = lost ? reason : "";
+            _player.CommandManager.IsEnabled = true;
+            var tracks = _tracks.ToList();
+            _tracks.Clear();
+            StateChanged?.Invoke();                     // the screen leaves the cast state right away
+            if (!lost)
+            {
+                // The TV is told to stop without holding up the phone; a TV that went away is no reason to wait.
+                var stop = cast.StopAsync();
+                await Task.WhenAny(stop, Task.Delay(3000));
+            }
+            if (tracks.Count == 0 || _streamUri == null) { StateChanged?.Invoke(); return; }
+            try
+            {
+                // Rebuilt for the phone, then left paused where the TV was.
+                Play(tracks, Math.Max(0, index), _streamUri, _resolveImage);
+                if (_own) { if (_ownPlaying) PlayPause(); }
+                else _player.Pause();
+                if (position > 1) Seek(position);
+                UpdateSystemControls();
+            }
+            finally
+            {
+                StateChanged?.Invoke();
+            }
+        }
+
+        /// <summary>After the phone wakes: the TV went on alone, so join it again if the link dropped.</summary>
+        public void ResumeCast() => _cast?.EnsureConnected();
 
         public Player Snapshot()
         {
@@ -729,9 +907,31 @@ namespace PlxFlow.Services
             var player = new Player
             {
                 RepeatMode = _repeat,
-                ShuffleEnabled = _own ? _ownShuffle : _list?.ShuffleEnabled ?? false
+                ShuffleEnabled = _cast != null ? _castShuffle : _own ? _ownShuffle : _list?.ShuffleEnabled ?? false
             };
+            var cast = _cast;
+            if (cast != null)
+            {
+                string state = cast.Reconnecting ? "reconnecting" : cast.Error.Length > 0 ? cast.Error : cast.IsBuffering ? "loading" : cast.Note;
+                player.CastText = "Casting to " + cast.Device.Name + (state.Length > 0 ? " \u00B7 " + state : "");
+            }
+            else if (_castNote.Length > 0) player.CastText = _castNote;
             if (track == null) return player;
+            if (cast != null)
+            {
+                player.IsPlaying = cast.IsPlaying;
+                player.State = player.IsPlaying ? "playing" : "paused";
+                player.Title = track.Title;
+                player.Artist = track.Artist;
+                player.Album = track.Album;
+                player.ImageUrl = _resolveImage(track.Thumb);
+                player.Uri = track.RatingKey;
+                player.Format = track.Container == "dca" ? "DTS" : track.Container.ToUpperInvariant();
+                if (track.Quality.Length > 0) player.Format += " \u00B7 " + track.Quality;
+                player.ElapsedTime = cast.PositionSec;
+                player.Duration = cast.DurationSec > 0 ? cast.DurationSec : track.DurationSec;
+                return player;
+            }
 
             var engine = _engine;
             if (_own)
@@ -758,7 +958,9 @@ namespace PlxFlow.Services
             player.ElapsedTime = PositionSec;
             double natural = engine != null ? engine.DurationSec : _own && !_viaMediaPlayer ? 0 : session.NaturalDuration.TotalSeconds;
             player.Duration = natural > 0 ? natural : track.DurationSec;
-            if (engine != null && engine.FormatText.Length > 0) player.ExclusiveFormat = engine.FormatText;
+            // LDAC: what the headphones get once the engine reports it, else what is sent to it
+            if (engine != null && engine.ViaLdacCast && engine.LinkText.Length > 0) player.ExclusiveFormat = engine.LinkText;
+            else if (engine != null && engine.FormatText.Length > 0) player.ExclusiveFormat = engine.FormatText;
             else if (_own && (_notExclusive.Contains(track.RatingKey) || (!_ownPlaying && _lastOutputError.Length > 0)))
                 player.ExclusiveNote = _lastOutputError;
             var eq = Eq.Active;

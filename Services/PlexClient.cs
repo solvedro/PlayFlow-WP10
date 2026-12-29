@@ -674,6 +674,39 @@ namespace PlxFlow.Services
                            $"&X-Plex-Client-Identifier={_clientId}&X-Plex-Product=PlxFlow&X-Plex-Platform=Windows&X-Plex-Token={token}");
         }
 
+        /// <summary>
+        /// Why a Cast device could not stream from the server by itself, or null when it can.
+        /// The TV fetches the addresses directly, so a server reached only through the in-app WireGuard tunnel is out.
+        /// </summary>
+        public string CastProblem()
+        {
+            if (string.IsNullOrEmpty(_baseUrl)) return "Not connected to a server";
+            var host = new Uri(_baseUrl).Host;
+            if (WireGuard.WireGuardManager.Instance.ShouldTunnel(host))
+                return "The server is reached through WireGuard, which the TV cannot use";
+            return null;
+        }
+
+        /// <summary>
+        /// What a Cast receiver plays for a track, straight from the server. Chromecast takes FLAC, MP3
+        /// and AAC as they are; anything else (ALAC, DTS, ...) is converted by the server to MP3, as
+        /// Plex only converts to lossless over HLS.
+        /// </summary>
+        public Services.Cast.CastMedia CastMedia(PlexTrack track)
+        {
+            string token = Uri.EscapeDataString(_serverToken);
+            string image = string.IsNullOrEmpty(track.Thumb) ? "" :
+                $"{_baseUrl}/photo/:/transcode?width=800&height=800&minSize=1&upscale=1&url={Uri.EscapeDataString(track.Thumb)}&X-Plex-Token={token}";
+            string direct = track.Container == "flac" ? "audio/flac" : track.Container == "mp3" ? "audio/mpeg" : track.Container == "aac" ? "audio/mp4" : null;
+            if (direct != null)
+                return new Services.Cast.CastMedia { Url = $"{_baseUrl}{track.PartKey}?X-Plex-Token={token}", ContentType = direct, Image = image, Note = "original file" };
+            string url = $"{_baseUrl}/music/:/transcode/universal/start.mp3" +
+                         $"?path={Uri.EscapeDataString("/library/metadata/" + track.RatingKey)}&mediaIndex=0&partIndex=0" +
+                         "&protocol=http&directPlay=0&directStream=0&audioChannelCount=2&musicBitrate=320" +
+                         $"&session={Guid.NewGuid()}&X-Plex-Client-Identifier={_clientId}&X-Plex-Product=PlxFlow&X-Plex-Platform=Chromecast&X-Plex-Token={token}";
+            return new Services.Cast.CastMedia { Url = url, ContentType = "audio/mpeg", Image = image, Note = "converted to MP3 320 kbps" };
+        }
+
         public List<MediaListItem> QueueItems()
         {
             return PlexPlayer.Instance.Queue.Select((track, index) => new MediaListItem

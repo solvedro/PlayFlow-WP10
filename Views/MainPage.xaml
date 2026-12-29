@@ -161,6 +161,27 @@
                             <!-- Where the sound goes, and in what format -->
                             <TextBlock x:Name="TvOutputBadge" Text="" FontSize="12" Foreground="#6E6E6E"
                                        TextTrimming="CharacterEllipsis" HorizontalAlignment="Center" TextAlignment="Center" Margin="0,2,0,0"/>
+                            <!-- Casting to a TV or speaker: which one, the TV's volume, and the Cast button -->
+                            <TextBlock x:Name="TvCastBadge" Text="" FontSize="12" Foreground="{StaticResource AccentBrush}" Visibility="Collapsed"
+                                       TextTrimming="CharacterEllipsis" HorizontalAlignment="Center" TextAlignment="Center" Margin="0,2,0,0"/>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,8,0,0">
+                                <Button x:Name="BtnCast" Click="Cast_Click" Padding="12,4" Background="#1F1F1F" BorderThickness="0">
+                                    <StackPanel Orientation="Horizontal">
+                                        <FontIcon Glyph="&#xEC15;" FontFamily="Segoe MDL2 Assets" FontSize="12" Foreground="#A0A0A0" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="TvCastButton" Text="Cast" FontSize="12" Foreground="#F2F2F2" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+                                <!-- The TV's volume: the slider only shows when asked, so the transport stays on screen -->
+                                <Button x:Name="BtnCastVolume" Click="CastVolume_Click" Visibility="Collapsed" Margin="8,0,0,0"
+                                        Padding="12,4" Background="#1F1F1F" BorderThickness="0">
+                                    <StackPanel Orientation="Horizontal">
+                                        <FontIcon Glyph="&#xE767;" FontFamily="Segoe MDL2 Assets" FontSize="12" Foreground="#A0A0A0" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="TvCastVolume" Text="Volume" FontSize="12" Foreground="#F2F2F2" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                            <Slider x:Name="SliderCastVolume" Visibility="Collapsed" MaxWidth="360" Margin="0,4,0,0"
+                                    Minimum="0" Maximum="100" StepFrequency="1" ValueChanged="SliderCastVolume_ValueChanged"/>
                             <Button x:Name="BtnHiresCheck" Click="HiresCheck_Click" Visibility="Collapsed" HorizontalAlignment="Center"
                                     Margin="0,8,0,0" Padding="12,4" Background="#1F1F1F" BorderThickness="0">
                                 <StackPanel Orientation="Horizontal">

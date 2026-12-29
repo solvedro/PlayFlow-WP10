@@ -119,6 +119,8 @@
     <Compile Include="Services\Audio\HlsFlac.cs" />
     <Compile Include="Services\Audio\LdacPhone.cs" />
     <Compile Include="Services\PlexPlayer.cs" />
+    <Compile Include="Services\Cast\CastSession.cs" />
+    <Compile Include="Services\Cast\CastPlayer.cs" />
     <Compile Include="Services\WireGuard\WireGuardConfig.cs" />
     <Compile Include="Services\WireGuard\WireGuardCrypto.cs" />
     <Compile Include="Services\WireGuard\WireGuardSession.cs" />

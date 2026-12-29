@@ -177,6 +177,7 @@ namespace PlxFlow.Views
         private void App_AppResumed()
         {
             _ = _client.ConnectWithSavedSessionAsync();
+            PlexPlayer.Instance.ResumeCast();
         }
 
         private void CurrentWindow_Activated(object sender, WindowActivatedEventArgs e)
@@ -389,6 +390,112 @@ namespace PlxFlow.Views
             ask.Opened += (s, a) => box.Focus(FocusState.Programmatic);
             if (await ask.ShowAsync() == ContentDialogResult.Primary) chosen = box.Text.Trim();
             return string.IsNullOrEmpty(chosen) ? null : LocalPlaylists.Instance.Create(chosen);
+        }
+
+        // ------------------------------------------------------------ Casting
+
+        private bool _castVolumeFromCode;
+
+        private void UpdateCastUI(Player player)
+        {
+            var playerSvc = PlexPlayer.Instance;
+            _castText = player.CastText ?? "";
+            bool casting = playerSvc.IsCasting;
+            TvCastBadge.Text = _castText;
+            TvCastBadge.Visibility = _castText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            TvCastButton.Text = casting ? "Stop casting" : "Cast";
+            double volume = playerSvc.CastVolume;
+            BtnCastVolume.Visibility = casting && volume >= 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (volume >= 0) TvCastVolume.Text = $"{Math.Round(volume * 100)}%";
+            if (!casting || volume < 0) SliderCastVolume.Visibility = Visibility.Collapsed;
+            if (casting && volume >= 0 && Math.Abs(SliderCastVolume.Value - volume * 100) >= 1 && !_castVolumeDragging)
+            {
+                _castVolumeFromCode = true;
+                SliderCastVolume.Value = Math.Round(volume * 100);
+                _castVolumeFromCode = false;
+            }
+        }
+
+        private bool _castVolumeDragging;
+        private int _castVolumeGeneration;
+
+        private void CastVolume_Click(object sender, RoutedEventArgs e)
+        {
+            bool show = SliderCastVolume.Visibility != Visibility.Visible;
+            SliderCastVolume.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            if (show) HideCastVolumeLater();
+        }
+
+        private int _castVolumeShown;
+
+        /// <summary>The slider folds away again after a few seconds without being touched.</summary>
+        private async void HideCastVolumeLater()
+        {
+            int shown = ++_castVolumeShown;
+            await Task.Delay(5000);
+            if (shown == _castVolumeShown && !_castVolumeDragging) SliderCastVolume.Visibility = Visibility.Collapsed;
+            else if (shown == _castVolumeShown) HideCastVolumeLater();
+        }
+
+        private async void SliderCastVolume_ValueChanged(object sender, Windows.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
+        {
+            if (_castVolumeFromCode) return;
+            // Coalesce a drag into one change every 150 ms.
+            _castVolumeDragging = true;
+            int gen = ++_castVolumeGeneration;
+            await Task.Delay(150);
+            if (gen != _castVolumeGeneration) return;
+            PlexPlayer.Instance.SetCastVolume(SliderCastVolume.Value / 100.0);
+            TvCastVolume.Text = $"{Math.Round(SliderCastVolume.Value)}%";
+            await Task.Delay(1500);
+            if (gen == _castVolumeGeneration) _castVolumeDragging = false;
+        }
+
+        private async void Cast_Click(object sender, RoutedEventArgs e)
+        {
+            var playerSvc = PlexPlayer.Instance;
+            if (playerSvc.IsCasting)
+            {
+                try { await playerSvc.StopCastingAsync(); }
+                catch (Exception ex) { ShowNotice("Stopped casting, but the phone could not take over: " + ex.Message); }
+                UpdateNowPlayingUI(PlexPlayer.Instance.Snapshot());
+                return;
+            }
+            string problem = _client.CastProblem();
+            if (problem != null) { ShowNotice(problem); return; }
+
+            // Devices appear in the list as they answer.
+            var list = new ListView { SelectionMode = ListViewSelectionMode.None, IsItemClickEnabled = true, MaxHeight = 360 };
+            var status = new TextBlock { Text = "Looking for Cast devices on this Wi-Fi\u2026", FontSize = 13, Foreground = new SolidColorBrush(Color.FromArgb(255, 160, 160, 160)), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) };
+            var panel = new StackPanel();
+            panel.Children.Add(status);
+            panel.Children.Add(list);
+            var dialog = new ContentDialog { Title = "Cast to", Content = panel, SecondaryButtonText = "Cancel" };
+            Services.Cast.CastDevice chosen = null;
+            list.ItemClick += (s, a) => { chosen = (Services.Cast.CastDevice)((FrameworkElement)a.ClickedItem).Tag; dialog.Hide(); };
+
+            dialog.Opened += async (s, a) =>
+            {
+                List<Services.Cast.CastDevice> devices;
+                try { devices = await Services.Cast.CastDiscovery.FindAsync(4000); }
+                catch (Exception ex) { status.Text = "Could not search the network: " + ex.Message; return; }
+                foreach (var device in devices)
+                {
+                    var row = new StackPanel { Tag = device, Margin = new Thickness(0, 8, 0, 8) };
+                    row.Children.Add(new TextBlock { Text = device.Name, FontSize = 15, Foreground = new SolidColorBrush(Color.FromArgb(255, 242, 242, 242)), TextTrimming = TextTrimming.CharacterEllipsis });
+                    if (device.Model.Length > 0)
+                        row.Children.Add(new TextBlock { Text = device.Model, FontSize = 12, Foreground = new SolidColorBrush(Color.FromArgb(255, 110, 110, 110)) });
+                    list.Items.Add(row);
+                }
+                status.Text = devices.Count > 0 ? "Pick a device"
+                    : "No Cast devices found. The TV must be on and on the same Wi-Fi as this phone.";
+            };
+            await dialog.ShowAsync();
+            if (chosen == null) return;
+
+            ShowNotice("Connecting to " + chosen.Name + "\u2026");
+            string error = await playerSvc.CastToAsync(chosen);
+            if (error != null) ShowNotice(error);
         }
 
         private int _noticeGeneration;
@@ -726,12 +833,27 @@ namespace PlxFlow.Views
 
         private bool _showOutput;
         private string _exclusiveFormat = "";
+        private string _castText = "";
         private string _exclusiveNote = "";
         private string _eqName = "";
 
         /// <summary>The line under the track details: the output device and its format, when this phone is playing.</summary>
         private void UpdateOutputBadge()
         {
+            if (_castText.Length > 0)
+            {
+                // Casting: the TV plays the file itself; the phone shows nothing about its own output.
+                TvOutputBadge.Text = "";
+                return;
+            }
+            if (_exclusiveFormat.StartsWith("LDAC", StringComparison.Ordinal))
+            {
+                // LDAC skips the sound device: show what the headphones get (rate and bitrate once the
+                // engine reports them), or until then what is sent to it.
+                TvOutputBadge.Text = (_exclusiveFormat.Contains("kbps") ? _exclusiveFormat
+                    : "LDAC \u00B7 sending " + _exclusiveFormat.Substring(_exclusiveFormat.IndexOf('\u00B7') + 2)) + EqSuffix;
+                return;
+            }
             if (_exclusiveFormat.Length > 0)
             {
                 // The device's name, then what is really being sent to it instead of the mixer's format.
@@ -747,6 +869,7 @@ namespace PlxFlow.Views
 
         private void UpdateNowPlayingUI(Player player)
         {
+            UpdateCastUI(player);
             if (player == null) return;
 
             bool hasTrack = !string.IsNullOrEmpty(player.Title);
@@ -1892,8 +2015,8 @@ namespace PlxFlow.Views
             {
                 var entries = Services.Audio.BluetoothDongle.Find();
                 TvLdacAdapter.Text = entries.Count == 0
-                    ? "ASUS USB-BT500 not seen yet: plug it in"
-                    : string.Join("\n", entries.Select(x => "ASUS USB-BT500: " + x.DriverText));
+                    ? "No adapter seen yet: plug in an ASUS USB-BT500 or a Broadcom BCM20702A0"
+                    : string.Join("\n", entries.Select(x => x.Name + ": " + x.DriverText));
                 BtnLdacWinUsb.IsEnabled = entries.Any(x => !x.OnWinUsb);
                 BtnLdacBluetooth.IsEnabled = entries.Any(x => x.OnWinUsb);
             }
