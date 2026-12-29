@@ -16,6 +16,7 @@ PlxFlow is an unofficial, independent client. It is not affiliated with, endorse
 - Shows each track's quality — bit depth, sample rate and bitrate — and the output device with the exact format it is receiving.
 - Exclusive, bit-perfect output on the desktop where Windows allows it; the phone plays through the shared mixer (Windows 10 Mobile does not allow exclusive mode). On an interop-unlocked phone, an optional setting matches a USB DAC's output format to the track's native rate.
 - LDAC to Bluetooth headphones, up to 24-bit / 96 kHz: on an interop-unlocked phone through a USB Bluetooth adapter on a hub, with search, pairing, connect, unpair and its own volume in settings, and playback that continues with the screen off; on a PC through the LdacCast program. See [LDAC over a USB Bluetooth adapter](#ldac-over-a-usb-bluetooth-adapter).
+- Cast to a Chromecast or Google TV (the TV streams from the server itself), or play to an AirPlay speaker or receiver: classic AirPlay, and AirPlay 2 with PTP timing for receivers that need it, such as Samsung soundbars. AirPlay is always 16-bit / 44.1 kHz ALAC; the phone converts hi-res tracks.
 - A parametric EQ with several profiles, imported from an AutoEq file or pasted as text. It applies to FLAC files, in every output path (the phone's mixer, exclusive output, LDAC).
 - An optional hi-res check button on the now-playing screen, which tells whether a song is genuine hi-res or upsampled from CD or 48 kHz audio.
 - Playlists kept on the phone, shared to another phone as a QR code (Lists → Scan a shared playlist; both must use the same Plex server).
@@ -100,8 +101,9 @@ On an **interop-unlocked phone** (and on the desktop via the separate `LdacCast`
 
 ### Supported hardware (current)
 
-- **Chipset:** **Realtek RTL8761BU only** — the native BTstack engine (`ldaccast_phone.dll`, built from `LdacCast-Desktop`) hardcodes `btstack_chipset_realtek_set_product_id(0x8771)` and loads `LdacCast\rtl8761bu_fw`.
-- **Phone driver switcher:** `Services/Audio/BluetoothDongle.cs` currently targets **only the ASUS USB-BT500 (`VID_0B05&PID_190E`)**.
+- **ASUS USB-BT500** (Realtek RTL8761BU, `VID_0B05&PID_190E`): the engine loads the Realtek driver and `LdacCast\rtl8761bu_fw` for it.
+- **Broadcom BCM20702A0** (`VID_0A5C&PID_21EC`): runs from its ROM, no firmware file.
+- The phone's driver switcher (`Services/Audio/BluetoothDongle.cs`) knows these two adapters.
 
 ### Supporting a different USB Bluetooth dongle
 
@@ -150,6 +152,12 @@ A personal project at an early version. Known gaps:
 - The queue cannot be cleared from the interface, and additions always go to the end (no "play next").
 - An album whose songs were removed one by one shows as incomplete and cannot be completed again in one tap.
 - Only the first music library of the first server on the account is used.
+
+## Credits
+
+- AirPlay 2 timing follows [libairptp](https://github.com/owntone/libairptp) (MIT) from [OwnTone](https://github.com/owntone/owntone-server): the PTP clock's messages and values, and the order of the AirPlay 2 session setup, were taken from it and written anew in C#.
+- The AirPlay 2 pairing and stream setup were worked out with the help of [pyatv](https://github.com/postlund/pyatv) (MIT).
+- LDAC output uses [BTstack](https://github.com/bluekitchen/btstack) and libldac, built into the separate LdacCast engine, which is not part of this repository.
 
 ## Licence
 
