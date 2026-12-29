@@ -28,3 +28,6 @@ LdacCast/
 *.obj
 *.exp
 *.lib
+
+# Release zips and their build copies (release.ps1)
+release/
