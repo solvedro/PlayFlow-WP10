@@ -1881,11 +1881,13 @@ namespace PlxFlow.Views
         private void ShowLdacPhone()
         {
             bool phone = Services.Audio.LdacPhone.Available;
-            PanelLdacPhone.Visibility = phone ? Visibility.Visible : Visibility.Collapsed;
+            // the adapter, pairing and volume only matter while LDAC is on
+            PanelLdacPhone.Visibility = phone && ToggleLdacCast.IsOn ? Visibility.Visible : Visibility.Collapsed;
             if (!phone) return;
             ToggleLdacCast.Header = "LDAC through a USB Bluetooth adapter";
             TvLdacCastNote.Text = "FLAC goes to your headphones as LDAC (up to 24-bit / 96 kHz) through a USB Bluetooth adapter on the hub, "
                 + "instead of the phone's own sound. Applies from the next album or song you start.";
+            if (!ToggleLdacCast.IsOn) return;
             try
             {
                 var entries = Services.Audio.BluetoothDongle.Find();
