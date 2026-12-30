@@ -18,8 +18,12 @@ namespace PlxFlow
         {
             Color.FromArgb(255, 89, 191, 255),  // Cyan
             Color.FromArgb(255, 222, 156, 120), // Coral
-            Color.FromArgb(255, 0, 120, 215)    // Metro blue
+            Color.FromArgb(255, 0, 120, 215),   // Metro blue
+            Color.FromArgb(255, 242, 242, 242)  // Album: white on the cover's colour
         };
+
+        /// <summary>The last theme: now playing takes its background from the album cover.</summary>
+        public static bool AlbumTheme => AccentIndex == AccentPalette.Length - 1;
 
         private static readonly string[] AccentBrushKeys =
         {

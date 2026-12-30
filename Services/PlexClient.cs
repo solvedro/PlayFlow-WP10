@@ -600,6 +600,8 @@ namespace PlxFlow.Services
                 Title = Json.Str(meta, "title"),
                 Artist = TrackArtist(meta),
                 Album = Json.Str(meta, "parentTitle"),
+                AlbumKey = Json.Str(meta, "parentRatingKey"),
+                ArtistKey = Json.Str(meta, "grandparentRatingKey"),
                 Thumb = TrackCover(meta),
                 DurationSec = Json.Int(meta, "duration") / 1000,
                 TrackNumber = Json.Int(meta, "index"),

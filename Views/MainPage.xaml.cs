@@ -404,6 +404,9 @@ namespace PlxFlow.Views
             TvCastBadge.Text = _castText;
             TvCastBadge.Visibility = _castText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             TvCastButton.Text = casting ? "Stop casting" : "Cast";
+            // Album theme: the round cast button starts casting; the row with stop and volume shows while casting.
+            CastRow.Visibility = App.AlbumTheme && !casting ? Visibility.Collapsed : Visibility.Visible;
+            IconNpCast.Foreground = new SolidColorBrush(casting ? App.Accent : Color.FromArgb(255, 0xF2, 0xF2, 0xF2));
             double volume = playerSvc.CastVolume;
             BtnCastVolume.Visibility = casting && volume >= 0 ? Visibility.Visible : Visibility.Collapsed;
             if (volume >= 0) TvCastVolume.Text = $"{Math.Round(volume * 100)}%";
@@ -784,7 +787,8 @@ namespace PlxFlow.Views
 
         private void UpdateHiresButton()
         {
-            BtnHiresCheck.Visibility = HiresCheckOn && PlexPlayer.Instance.CurrentTrack != null ? Visibility.Visible : Visibility.Collapsed;
+            // In the album theme the check sits in the "more" menu instead.
+            BtnHiresCheck.Visibility = HiresCheckOn && !App.AlbumTheme && PlexPlayer.Instance.CurrentTrack != null ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private async void HiresCheck_Click(object sender, RoutedEventArgs e)
@@ -914,12 +918,14 @@ namespace PlxFlow.Views
             TvNpTitle.Text = hasTrack ? player.Title : "Nothing playing";
             TvNpArtist.Text = player.Artist ?? "";
             TvNpAlbum.Text = player.Album ?? "";
+            TvNpFrom.Text = player.Album ?? "";
             _showOutput = hasTrack;
             _exclusiveFormat = hasTrack ? player.ExclusiveFormat : "";
             _exclusiveNote = hasTrack ? player.ExclusiveNote : "";
             _eqName = hasTrack ? player.EqName : "";
             UpdateOutputBadge();
             UpdateHiresButton();
+            TvNpFormat.Text = hasTrack ? player.Format ?? "" : "";
             TvCodecBadge.Text = hasTrack && !string.IsNullOrEmpty(player.Format) ? player.Format + (player.Downloaded ? " · on this phone" : player.Converted ? " · converted to FLAC" : " · original file") : "";
             if (hasTrack) MaybePromptDacFormat();
 
@@ -958,18 +964,116 @@ namespace PlxFlow.Views
             }
             ImgNowPlayingArt.Source = bmp;
             ImgMiniArt.Source = bmp;
+            _ = UpdateAlbumTintAsync(art);
         }
 
         private void ApplyAccentColor()
         {
             UpdateNavHighlights();
             ApplyShuffleRepeatColors();
+            ApplyNowPlayingTheme();
+        }
+
+        // ---- Album theme: now playing on the cover's colour, white text and controls ----
+
+        private Color _albumTint = Color.FromArgb(255, 40, 40, 40);
+        private string _tintFor;
+
+        private async Task UpdateAlbumTintAsync(string art)
+        {
+            _tintFor = art;
+            var tint = await ArtworkTint.FromUrlAsync(art);
+            if (_tintFor != art) return;            // the track changed meanwhile
+            _albumTint = tint ?? Color.FromArgb(255, 40, 40, 40);
+            ApplyNowPlayingTheme();
+        }
+
+        private void ApplyNowPlayingTheme()
+        {
+            bool album = App.AlbumTheme;
+            Brush Hex(byte a, byte r, byte g, byte b) => new SolidColorBrush(Color.FromArgb(a, r, g, b));
+            var secondary = album ? Hex(0xB3, 255, 255, 255) : Hex(255, 0xA0, 0xA0, 0xA0);
+            var muted = album ? Hex(0x80, 255, 255, 255) : Hex(255, 0x6E, 0x6E, 0x6E);
+            var surface = album ? Hex(0x1F, 255, 255, 255) : Hex(255, 0x1F, 0x1F, 0x1F);
+
+            NowPlayingView.Background = album ? new SolidColorBrush(_albumTint) : null;
+
+            // On now playing the whole screen takes the colour, header and tab bar included.
+            bool tinted = album && NowPlayingView.Visibility == Visibility.Visible;
+            var bar = tinted ? new SolidColorBrush(_albumTint) : (Brush)Hex(255, 0x11, 0x11, 0x11);
+            TopHeaderBar.Background = bar;
+            BottomNavBar.Background = bar;
+            var line = tinted ? new Thickness(0) : new Thickness(0, 0, 0, 1);
+            TopHeaderBar.BorderThickness = line;
+            BottomNavBar.BorderThickness = tinted ? new Thickness(0) : new Thickness(0, 1, 0, 0);
+            TvNpArtist.Foreground = secondary;
+            TvNpAlbum.Foreground = muted;
+            TvCodecBadge.Foreground = muted;
+            TvOutputBadge.Foreground = muted;
+            TvNpElapsed.Foreground = secondary;
+            TvNpRemaining.Foreground = secondary;
+            TvNpFormat.Foreground = secondary;
+            BtnCast.Background = surface;
+            BtnCastVolume.Background = surface;
+            BtnHiresCheck.Background = surface;
+
+            // The format sits between the times, as the badge line above it moves out of the way.
+            TvNpFormat.Visibility = album ? Visibility.Visible : Visibility.Collapsed;
+            NpBottomRow.Visibility = album ? Visibility.Visible : Visibility.Collapsed;
+            TvNpAlbum.Visibility = album ? Visibility.Collapsed : Visibility.Visible;   // the bottom row names it
+            CastRow.Visibility = album && !PlexPlayer.Instance.IsCasting ? Visibility.Collapsed : Visibility.Visible;
+            UpdateHiresButton();
+            TvCodecBadge.Visibility = album ? Visibility.Collapsed : Visibility.Visible;
+            TvNpTitle.FontWeight = album ? Windows.UI.Text.FontWeights.SemiBold : Windows.UI.Text.FontWeights.Normal;
+
+            // A large bare play/pause glyph instead of the accent square.
+            BtnPlayPause.Background = album ? new SolidColorBrush(Colors.Transparent) : (Brush)Application.Current.Resources["AccentBrush"];
+            IconPlayPause.Foreground = album ? Hex(255, 0xF2, 0xF2, 0xF2) : Hex(255, 0, 0, 0);
+            IconPlayPause.FontSize = album ? 44 : 24;
+            LayoutNowPlaying();
+        }
+
+        private void NpQueue_Click(object sender, RoutedEventArgs e) => NavTab_Click(NavQueue, e);
+
+        private void NpFrom_Click(object sender, RoutedEventArgs e) => _ = GoToAsync(false);
+
+        /// <summary>Opens the playing song's album or artist page.</summary>
+        private async Task GoToAsync(bool artist)
+        {
+            var track = PlexPlayer.Instance.CurrentTrack;
+            string key = track == null ? "" : artist ? track.ArtistKey : track.AlbumKey;
+            if (string.IsNullOrEmpty(key)) { ShowNotice("Not known for this song"); return; }
+            var item = artist
+                ? new MediaListItem { Id = key, Kind = "artist", Title = track.Artist, Subtitle = "Artist" }
+                : new MediaListItem { Id = key, Kind = "album", Title = track.Album, Subtitle = track.Artist };
+            if (!artist && !string.IsNullOrEmpty(track.Thumb)) item.ResolvedImageUrl = _client.ResolveImageUrl(track.Thumb);
+            NavTab_Click(artist ? NavArtists : NavAlbums, null);
+            await OpenDetailOverlayAsync(item);
+        }
+
+        private void NpMore_Click(object sender, RoutedEventArgs e)
+        {
+            var track = PlexPlayer.Instance.CurrentTrack;
+            if (track == null) return;
+            var menu = new MenuFlyout();
+            void Add(string text, Action action)
+            {
+                var entry = new MenuFlyoutItem { Text = text };
+                entry.Click += (s, a) => action();
+                menu.Items.Add(entry);
+            }
+            Add("Go to album", () => _ = GoToAsync(false));
+            Add("Go to artist", () => _ = GoToAsync(true));
+            Add("Add to local playlist", () => _ = AddToLocalPlaylistAsync(new MediaListItem
+                { Id = track.RatingKey, Kind = "track", Title = track.Title, Subtitle = track.Artist, Uri = $"/library/metadata/{track.RatingKey}" }));
+            if (HiresCheckOn) Add("Check hi-res", () => HiresCheck_Click(BtnHiresCheck, null));
+            menu.ShowAt((FrameworkElement)sender);
         }
 
         private void ApplyShuffleRepeatColors()
         {
             var accent = App.Accent;
-            var inactive = Color.FromArgb(255, 160, 160, 160);
+            var inactive = App.AlbumTheme ? Color.FromArgb(0x80, 255, 255, 255) : Color.FromArgb(255, 160, 160, 160);
             IconShuffle.Foreground = new SolidColorBrush(_currentShuffle ? accent : inactive);
             IconRepeat.Foreground = new SolidColorBrush(_currentRepeatMode != "off" ? accent : inactive);
             IconRepeat.Glyph = _currentRepeatMode == "one" ? "\uE8ED" : "\uE8EE";
@@ -1046,8 +1150,9 @@ namespace PlxFlow.Views
                 // Artwork takes what is left after the controls, so the transport buttons stay on screen.
                 const double chrome = 24 + 20; // NpContentGrid padding + artwork margin
                 double controls = NpControlsStack.ActualHeight;
+                double widest = App.AlbumTheme ? w - 32 : Math.Min(w - 32, 320);   // album theme: cover edge to edge
                 double artSize = controls > 0
-                    ? Math.Max(140, Math.Min(Math.Min(w - 32, 320), h - controls - chrome))
+                    ? Math.Max(140, Math.Min(widest, h - controls - chrome))
                     : 260;
                 ArtworkBox.Width = artSize;
                 ArtworkBox.Height = artSize;
@@ -1056,16 +1161,25 @@ namespace PlxFlow.Views
                 Grid.SetColumn(NpControlsStack, 0);
                 Grid.SetColumnSpan(NpControlsStack, 2);
 
-                TvNpTitle.HorizontalAlignment = HorizontalAlignment.Center;
-                TvNpTitle.TextAlignment = TextAlignment.Center;
-                TvNpTitle.FontSize = 20;
-                TvNpArtist.HorizontalAlignment = HorizontalAlignment.Center;
-                TvNpArtist.TextAlignment = TextAlignment.Center;
-                TvNpArtist.FontSize = 15;
-                TvNpAlbum.HorizontalAlignment = HorizontalAlignment.Center;
-                TvNpAlbum.TextAlignment = TextAlignment.Center;
-                TvCodecBadge.HorizontalAlignment = HorizontalAlignment.Center;
-                TvCodecBadge.TextAlignment = TextAlignment.Center;
+                bool album = App.AlbumTheme;
+                var align = album ? HorizontalAlignment.Left : HorizontalAlignment.Center;
+                var text = album ? TextAlignment.Left : TextAlignment.Center;
+                TvNpTitle.HorizontalAlignment = align;
+                TvNpTitle.TextAlignment = text;
+                TvNpTitle.FontSize = album ? 24 : 20;
+                TvNpArtist.HorizontalAlignment = align;
+                TvNpArtist.TextAlignment = text;
+                TvNpArtist.FontSize = album ? 18 : 15;
+                TvNpAlbum.HorizontalAlignment = align;
+                TvNpAlbum.TextAlignment = text;
+                TvCodecBadge.HorizontalAlignment = align;
+                TvCodecBadge.TextAlignment = text;
+                TvOutputBadge.HorizontalAlignment = align;
+                TvOutputBadge.TextAlignment = text;
+                TvCastBadge.HorizontalAlignment = align;
+                TvCastBadge.TextAlignment = text;
+                CastRow.HorizontalAlignment = align;
+                BtnHiresCheck.HorizontalAlignment = align;
             }
         }
 
@@ -1095,6 +1209,7 @@ namespace PlxFlow.Views
             NowPlayingView.Visibility = isNowPlaying ? Visibility.Visible : Visibility.Collapsed;
             LibraryView.Visibility = isNowPlaying ? Visibility.Collapsed : Visibility.Visible;
             MiniPlayerBar.Visibility = isNowPlaying ? Visibility.Collapsed : Visibility.Visible;
+            ApplyNowPlayingTheme();
 
             bool isQueue = tab == "queue";
             SearchBarBox.Visibility = isQueue ? Visibility.Collapsed : Visibility.Visible;

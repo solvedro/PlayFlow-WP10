@@ -6,6 +6,35 @@
     Background="#000000">
 
     <Page.Resources>
+        <!-- Round icon button of the album theme's bottom row -->
+        <Style x:Key="RoundButton" TargetType="Button">
+            <Setter Property="Width" Value="48"/>
+            <Setter Property="Height" Value="48"/>
+            <Setter Property="Background" Value="#1FFFFFFF"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <VisualStateManager.VisualStateGroups>
+                                <VisualStateGroup x:Name="CommonStates">
+                                    <VisualState x:Name="Normal"/>
+                                    <VisualState x:Name="PointerOver"/>
+                                    <VisualState x:Name="Pressed">
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="Face" Storyboard.TargetProperty="Opacity" To="0.6" Duration="0"/>
+                                        </Storyboard>
+                                    </VisualState>
+                                    <VisualState x:Name="Disabled"/>
+                                </VisualStateGroup>
+                            </VisualStateManager.VisualStateGroups>
+                            <Border x:Name="Face" CornerRadius="24" Background="{TemplateBinding Background}">
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <DataTemplate x:Key="MediaRowTemplate">
                             <Border BorderBrush="#1F1F1F" BorderThickness="0,0,0,1" Padding="0,8" RightTapped="Row_RightTapped">
                                 <Grid>
@@ -164,7 +193,7 @@
                             <!-- Casting to a TV or speaker: which one, the TV's volume, and the Cast button -->
                             <TextBlock x:Name="TvCastBadge" Text="" FontSize="12" Foreground="{StaticResource AccentBrush}" Visibility="Collapsed"
                                        TextTrimming="CharacterEllipsis" HorizontalAlignment="Center" TextAlignment="Center" Margin="0,2,0,0"/>
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,8,0,0">
+                            <StackPanel x:Name="CastRow" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,8,0,0">
                                 <Button x:Name="BtnCast" Click="Cast_Click" Padding="12,4" Background="#1F1F1F" BorderThickness="0">
                                     <StackPanel Orientation="Horizontal">
                                         <FontIcon Glyph="&#xEC15;" FontFamily="Segoe MDL2 Assets" FontSize="12" Foreground="#A0A0A0" VerticalAlignment="Center"/>
@@ -198,6 +227,7 @@
                             <Grid Margin="2,-4,2,0">
                                 <TextBlock x:Name="TvNpElapsed" Text="0:00" FontSize="12" Foreground="#A0A0A0" HorizontalAlignment="Left"/>
                                 <TextBlock x:Name="TvNpRemaining" Text="-0:00" FontSize="12" Foreground="#A0A0A0" HorizontalAlignment="Right"/>
+                                <TextBlock x:Name="TvNpFormat" Text="" FontSize="12" Foreground="#A0A0A0" HorizontalAlignment="Center" Visibility="Collapsed"/>
                             </Grid>
                         </StackPanel>
 
@@ -235,6 +265,32 @@
                             <Button x:Name="BtnRepeat" Grid.Column="4" Click="Repeat_Click" HorizontalAlignment="Center"
                                     Background="Transparent" BorderThickness="0" Padding="12">
                                 <FontIcon x:Name="IconRepeat" Glyph="&#xE8EE;" FontFamily="Segoe MDL2 Assets" FontSize="20" Foreground="#A0A0A0"/>
+                            </Button>
+                        </Grid>
+
+                        <!-- Album theme: queue, where the song comes from, cast, more -->
+                        <Grid x:Name="NpBottomRow" Visibility="Collapsed" Margin="4,12,4,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <Button Grid.Column="0" Style="{StaticResource RoundButton}" Click="NpQueue_Click" ToolTipService.ToolTip="Queue">
+                                <FontIcon Glyph="&#xE700;" FontFamily="Segoe MDL2 Assets" FontSize="16" Foreground="#F2F2F2"/>
+                            </Button>
+                            <Button Grid.Column="1" Click="NpFrom_Click" Background="Transparent" BorderThickness="0" Padding="16,0,8,0"
+                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Left">
+                                <StackPanel>
+                                    <TextBlock Text="From the album" FontSize="12" Foreground="#B3FFFFFF"/>
+                                    <TextBlock x:Name="TvNpFrom" Text="" FontSize="13" Foreground="#F2F2F2" TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="BtnNpCast" Grid.Column="2" Style="{StaticResource RoundButton}" Click="Cast_Click" Margin="0,0,8,0" ToolTipService.ToolTip="Cast">
+                                <FontIcon x:Name="IconNpCast" Glyph="&#xEC15;" FontFamily="Segoe MDL2 Assets" FontSize="16" Foreground="#F2F2F2"/>
+                            </Button>
+                            <Button Grid.Column="3" Style="{StaticResource RoundButton}" Click="NpMore_Click" ToolTipService.ToolTip="More">
+                                <FontIcon Glyph="&#xE712;" FontFamily="Segoe MDL2 Assets" FontSize="16" Foreground="#F2F2F2"/>
                             </Button>
                         </Grid>
 

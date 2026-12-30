@@ -122,6 +122,7 @@
     <Compile Include="Services\Cast\CastSession.cs" />
     <Compile Include="Services\Cast\CastPlayer.cs" />
     <Compile Include="Services\AirPlay\RaopSession.cs" />
+    <Compile Include="Services\ArtworkTint.cs" />
     <Compile Include="Services\AirPlay\AirPlay2Protocol.cs" />
     <Compile Include="Services\AirPlay\AirPlay2Transport.cs" />
     <Compile Include="Services\Audio\Resampler.cs" />

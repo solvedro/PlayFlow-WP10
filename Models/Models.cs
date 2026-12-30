@@ -49,6 +49,9 @@ namespace PlxFlow.Models
         public string Title { get; set; } = "";
         public string Artist { get; set; } = "";
         public string Album { get; set; } = "";
+        /// <summary>The album's and the artist's keys, for "go to album / artist"; empty when unknown.</summary>
+        public string AlbumKey { get; set; } = "";
+        public string ArtistKey { get; set; } = "";
         public string Thumb { get; set; } = "";
         public int DurationSec { get; set; }
         public int TrackNumber { get; set; }
