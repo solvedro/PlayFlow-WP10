@@ -24,7 +24,7 @@ namespace PlxFlow.Services
         public static string Authorization(string deviceId, string token)
         {
             var v = Windows.ApplicationModel.Package.Current.Id.Version;
-            string head = $"MediaBrowser Client=\"PlxFlow\", Device=\"Windows phone\", DeviceId=\"{deviceId}\", Version=\"{v.Major}.{v.Minor}.{v.Build}\"";
+            string head = $"MediaBrowser Client=\"PlayFlow\", Device=\"Windows phone\", DeviceId=\"{deviceId}\", Version=\"{v.Major}.{v.Minor}.{v.Build}\"";
             return string.IsNullOrEmpty(token) ? head : $"{head}, Token=\"{token}\"";
         }
 

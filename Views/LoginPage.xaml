@@ -7,7 +7,7 @@
     <Grid Background="#000000" Padding="24,36,24,24">
         <StackPanel VerticalAlignment="Center" MaxWidth="420">
 
-            <TextBlock Text="PlxFlow" FontSize="32" Foreground="#F2F2F2" HorizontalAlignment="Center" Margin="0,0,0,28"/>
+            <TextBlock Text="PlayFlow" FontSize="32" Foreground="#F2F2F2" HorizontalAlignment="Center" Margin="0,0,0,28"/>
 
             <!-- Shown while a saved sign-in is being checked -->
             <ProgressRing x:Name="PbBusy" IsActive="False" Width="32" Height="32" Foreground="{StaticResource AccentBrush}" Margin="0,0,0,16"/>

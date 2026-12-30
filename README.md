@@ -1,8 +1,8 @@
-# PlxFlow
+# PlayFlow
 
-A music player for Windows 10 Mobile that plays the music library of your own Plex Media Server, with downloads for offline listening and a built-in WireGuard tunnel for reaching the server away from home. Built and used on a Lumia 950 XL (ARM, Windows 10 Mobile 15063–15254).
+A music player for Windows 10 Mobile that plays the music library of your own Plex Media Server or Jellyfin server, with downloads for offline listening and a built-in WireGuard tunnel for reaching the server away from home. Built and used on a Lumia 950 XL (ARM, Windows 10 Mobile 15063–15254).
 
-PlxFlow is an unofficial, independent client. It is not affiliated with, endorsed by or supported by Plex, Inc. "Plex" is a trademark of Plex, Inc.
+PlayFlow (formerly PlxFlow) is an unofficial, independent client. It is not affiliated with, endorsed by or supported by Plex, Inc. or the Jellyfin project. "Plex" is a trademark of Plex, Inc.
 
 > [!WARNING]
 > **Protect your hearing.** A USB DAC can be much louder than the phone's own headphone output at the same volume setting, and Bluetooth LDAC has its own volume in the app's settings, separate from the phone's volume buttons. Either can be much louder than you expect. Check the volume before you put on headphones or earphones. If you are not sure how loud they will be, the first time you play through them keep them away from your ears: start a song, set a low volume, then put them on and raise it slowly.
@@ -10,7 +10,9 @@ PlxFlow is an unofficial, independent client. It is not affiliated with, endorse
 ## Features
 
 - Sign-in with a link code: the phone shows four characters, you enter them at `plex.tv/link` on another device. No password is typed into the app.
-- Finds your server by itself and uses the most direct connection that answers: local network, remote, or relay.
+- Jellyfin: sign in with the server's address, user name and password. Only the access key the server returns is kept, not the password.
+- Several servers, Plex or Jellyfin, listed in Settings: tap one to switch, or add another. Each keeps its own downloads, local playlists and last session.
+- Finds your Plex server by itself and uses the most direct connection that answers: local network, remote, or relay.
 - Albums, artists, songs and playlists with artwork. Search finds albums by title or artist, and songs by title, artist or album.
 - Plays the original file (FLAC, MP3, AAC, ALAC) at its full bit depth and sample rate. A format the phone cannot decode, such as DTS, is converted to FLAC on the fly, not to lossy MP3.
 - Shows each track's quality — bit depth, sample rate and bitrate — and the output device with the exact format it is receiving.
@@ -19,12 +21,15 @@ PlxFlow is an unofficial, independent client. It is not affiliated with, endorse
 - Cast to a Chromecast or Google TV (the TV streams from the server itself), or play to an AirPlay speaker or receiver: classic AirPlay, and AirPlay 2 with PTP timing for receivers that need it, such as Samsung soundbars. AirPlay is always 16-bit / 44.1 kHz ALAC; the phone converts hi-res tracks.
 - A parametric EQ with several profiles, imported from an AutoEq file or pasted as text. It applies to FLAC files, in every output path (the phone's mixer, exclusive output, LDAC).
 - An optional hi-res check button on the now-playing screen, which tells whether a song is genuine hi-res or upsampled from CD or 48 kHz audio.
-- Playlists kept on the phone, shared to another phone as a QR code (Lists → Scan a shared playlist; both must use the same Plex server).
+- Playlists kept on the phone, shared to another phone as a QR code (Lists → Scan a shared playlist; both must use the same server).
 - A queue on the phone with shuffle, repeat, seek and background playback with lock-screen controls. The **+** on any song, album, playlist or artist adds it to the end of the queue.
 - Offline downloads: a whole album or playlist, or single songs. Saved music plays from the phone, and when the server is out of reach the library shows what is saved.
 - A built-in WireGuard tunnel, to reach a server at home without a system VPN or Plex remote access.
+- Reopens paused on the last song and position you were at.
+- A live tile with the song playing, its cover, title and artist.
 - Cover flow in landscape.
 - Three accent colours.
+- A privacy notice in Settings → About: the app collects nothing itself, and talks only to your servers (and plex.tv for Plex sign-in).
 
 ## Screenshots
 
@@ -71,9 +76,9 @@ Cover flow in landscape, and an album's track list opened from it:
 
 1. Download `PlxFlow_<version>_x64.zip` from the [releases page](../../releases) and unpack it.
 2. Right-click `Add-AppDevPackage.ps1` and choose **Run with PowerShell**. It trusts the bundled signing certificate and installs the app with its dependencies. If a script policy blocks it, run `Set-ExecutionPolicy -Scope Process RemoteSigned` in that window first.
-3. PlxFlow then appears in the Start menu. On the desktop it uses exclusive, bit-perfect output where Windows allows it.
+3. PlayFlow then appears in the Start menu. On the desktop it uses exclusive, bit-perfect output where Windows allows it.
 
-Then open PlxFlow, tap sign in, and enter the code it shows at `plex.tv/link`.
+Then open PlayFlow and tap **Sign in with Plex**, then enter the code it shows at `plex.tv/link`; or tap **Sign in with Jellyfin** and enter your server's address, user name and password.
 
 ## Downloads
 
@@ -83,7 +88,7 @@ Files are stored as the server has them, so a FLAC album takes several hundred m
 
 ## WireGuard
 
-In settings, switch **WireGuard tunnel** on, then paste a config, import a `.conf` file or scan its QR code, and tap **Apply tunnel settings**. PlxFlow then reaches the server at its address on your home network, through the tunnel.
+In settings, switch **WireGuard tunnel** on, then paste a config, import a `.conf` file or scan its QR code, and tap **Apply tunnel settings**. PlayFlow then reaches the server at its address on your home network, through the tunnel.
 
 The tunnel carries plain HTTP, which WireGuard encrypts. A server with **Secure connections** set to **Required** refuses it; the default, **Preferred**, works. Sign-in and server lookup at plex.tv do not use the tunnel.
 
@@ -91,13 +96,13 @@ The tunnel carries plain HTTP, which WireGuard encrypts. A server with **Secure 
 
 Lossless and high-resolution files play at their own bit depth and sample rate; they are never re-encoded to MP3. A format the phone cannot decode itself, such as DTS, is converted to FLAC on the fly rather than to lossy MP3. The now-playing screen shows each track's quality and, below it, the output device and the exact format being sent to it.
 
-On the **desktop**, where the OS permits it, PlxFlow opens the output device in exclusive mode and sends audio to it bit-perfect, at the file's own format, bypassing the system mixer. Windows 10 Mobile refuses exclusive mode — so that ringtones and navigation can always mix in — so the phone plays through the shared mixer.
+On the **desktop**, where the OS permits it, PlayFlow opens the output device in exclusive mode and sends audio to it bit-perfect, at the file's own format, bypassing the system mixer. Windows 10 Mobile refuses exclusive mode — so that ringtones and navigation can always mix in — so the phone plays through the shared mixer.
 
 On an **interop-unlocked phone**, a USB DAC can still be run at a track's native rate. In settings, the **output format** panel — and an optional prompt while a track plays — writes the DAC's shared-mode format to match the track, then restarts playback briefly so the change takes effect, with no need to unplug the DAC. On a normal phone this panel does not appear.
 
 ## LDAC over a USB Bluetooth adapter
 
-On an **interop-unlocked phone** (and on the desktop via the separate `LdacCast` app on `127.0.0.1`), PlxFlow can stream LDAC (up to 24-bit / 96 kHz) to Bluetooth headphones through an external USB Bluetooth adapter switched onto the `WINUSB` driver. It does not use the phone's built-in Bluetooth radio.
+On an **interop-unlocked phone** (and on the desktop via the separate `LdacCast` app on `127.0.0.1`), PlayFlow can stream LDAC (up to 24-bit / 96 kHz) to Bluetooth headphones through an external USB Bluetooth adapter switched onto the `WINUSB` driver. It does not use the phone's built-in Bluetooth radio.
 
 ### Supported hardware (current)
 
@@ -108,7 +113,7 @@ On an **interop-unlocked phone** (and on the desktop via the separate `LdacCast`
 ### Supporting a different USB Bluetooth dongle
 
 1. **Find the adapter's USB ID:** Plug the dongle into a Windows PC and note its `VID_XXXX&PID_YYYY` from Device Manager (Details → Hardware Ids).
-2. **Update the phone's WinUSB switcher (`PlxFlow-Win10Mobile`):**
+2. **Update the phone's WinUSB switcher (this repository):**
    - In `Services/Audio/BluetoothDongle.cs`, change `Vid`, `Pid`, and `Root` (`SYSTEM\CurrentControlSet\Enum\USB\VID_...&PID_...`) — or generalize `Find()` to scan `SYSTEM\CurrentControlSet\Enum\USB` for multiple supported VID/PIDs or Bluetooth class entries.
    - Optionally update the adapter label in `Views/MainPage.xaml.cs` (`ShowLdacPhone`).
 3. **Update the native engine (`LdacCast-Desktop`) if it is not an RTL8761BU:**

@@ -7,7 +7,7 @@ namespace PlxFlow.Services.Audio
 {
     /// <summary>
     /// Switches the USB Bluetooth adapter (ASUS USB-BT500 / Realtek RTL8761B, or a Broadcom BCM20702A0) between Windows' own
-    /// Bluetooth driver (BTHUSB) and the generic WinUSB driver, which lets PlxFlow's LDAC engine drive it.
+    /// Bluetooth driver (BTHUSB) and the generic WinUSB driver, which lets PlayFlow's LDAC engine drive it.
     /// Writes the adapter's device key under HKLM\SYSTEM\CurrentControlSet\Enum\USB, so it needs an
     /// interop-unlocked phone. The new driver loads the next time the adapter is plugged in.
     /// </summary>

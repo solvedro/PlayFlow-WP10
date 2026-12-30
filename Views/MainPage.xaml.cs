@@ -747,12 +747,12 @@ namespace PlxFlow.Views
             await new ContentDialog { Title = title, Content = content, CloseButtonText = "Done" }.ShowAsync();
         }
 
-        /// <summary>Reads a playlist or EQ profile shared from another PlxFlow (Windows or Android).</summary>
+        /// <summary>Reads a playlist or EQ profile shared from another PlayFlow (Windows or Android).</summary>
         private async Task StartShareScanAsync()
         {
-            ShareQrScanner.LookFor("Scan a PlxFlow QR code",
+            ShareQrScanner.LookFor("Scan a PlayFlow QR code",
                 text => Share.ParsePlaylist(text) != null || Share.ParseEq(text, out _, out _),
-                "That QR code is not a PlxFlow playlist or EQ profile");
+                "That QR code is not a PlayFlow playlist or EQ profile");
             await ShareQrScanner.StartAsync();
         }
 
@@ -2626,7 +2626,7 @@ namespace PlxFlow.Views
         /// servers, and the speakers and TVs the user casts to.
         /// </summary>
         private const string PrivacyNotice =
-            "PlxFlow collects no personal data. It has no accounts of its own, no analytics, no advertising and " +
+            "PlayFlow collects no personal data. It has no accounts of its own, no analytics, no advertising and " +
             "no crash reporting, and its developer receives nothing from it.\n\n" +
             "What the app sends, and where:\n" +
             "• plex.tv, when you sign in and when the app looks up your servers. Like any Plex app, it sends your " +
@@ -2647,7 +2647,7 @@ namespace PlxFlow.Views
             "downloads; uninstalling removes everything.\n\n" +
             "The camera is used only while the QR scanner is open, to read a WireGuard, playlist or EQ code; " +
             "nothing is recorded or kept.\n\n" +
-            "PlxFlow is an unofficial app, not affiliated with or endorsed by Plex.";
+            "PlayFlow is an unofficial app, not affiliated with or endorsed by Plex.";
 
         private async void Privacy_Click(object sender, RoutedEventArgs e)
         {

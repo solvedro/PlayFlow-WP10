@@ -15,7 +15,7 @@ namespace PlxFlow.Services.Audio
     /// middle of the original FLAC file, averages its spectrum, and looks for the steep cliff a
     /// resampling filter leaves at about 21-22 kHz (a 44.1 kHz source) or 23-24 kHz (a 48 kHz source),
     /// with nothing above it. Genuine hi-res has music continuing past 25 kHz. Same rules as the PC
-    /// tool (tools/hires-check/cutoff.py) and PlxFlow for Android. For 24-bit files it also tells
+    /// tool (tools/hires-check/cutoff.py) and PlayFlow for Android. For 24-bit files it also tells
     /// padded 16-bit audio from real 24-bit.
     /// </summary>
     public static class HiresCheck
@@ -99,7 +99,7 @@ namespace PlxFlow.Services.Audio
             }
             if (spectrum.Frames < 20) return "The file was too short to check.";
             return Report("flac", rate, bits, spectrum.Rows(), (double)rate / N, bits > 16 ? lowBits == 0 : (bool?)null) +
-                   $"\nDecoder: PlxFlow FLAC · {bits}-bit · {channels} ch";
+                   $"\nDecoder: PlayFlow FLAC · {bits}-bit · {channels} ch";
         }
 
         private static string F1(double v) => v.ToString("0.0", Inv);

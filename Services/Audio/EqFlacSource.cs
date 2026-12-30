@@ -9,7 +9,7 @@ namespace PlxFlow.Services.Audio
 {
     /// <summary>
     /// Plays a FLAC file through Windows' normal (shared) output with the parametric EQ applied:
-    /// PlxFlow decodes it, <see cref="EqProcessor"/> filters it, and a MediaStreamSource hands the
+    /// PlayFlow decodes it, <see cref="EqProcessor"/> filters it, and a MediaStreamSource hands the
     /// samples to MediaPlayer at the file's own rate and bit depth. The EQ is picked up per block, so
     /// switching it off or choosing another profile is heard at once.
     /// </summary>

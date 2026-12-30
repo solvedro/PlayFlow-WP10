@@ -12,7 +12,7 @@ namespace PlxFlow.Services.Audio
     /// A parametric EQ profile in AutoEq's "ParametricEQ.txt" form (also Equalizer APO's):
     ///     Preamp: -6.3 dB
     ///     Filter 1: ON LSC Fc 105 Hz Gain 5.9 dB Q 0.70
-    /// The same reader as PlxFlow for Android, so profiles and QR codes move between the two.
+    /// The same reader as PlayFlow for Android, so profiles and QR codes move between the two.
     /// </summary>
     public sealed class EqProfile
     {

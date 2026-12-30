@@ -12,7 +12,7 @@ using ZXing.QrCode.Internal;
 namespace PlxFlow.Services
 {
     /// <summary>
-    /// What a PlxFlow QR code carries, the same as in PlxFlow for Android, so codes work across both.
+    /// What a PlayFlow QR code carries, the same as in PlayFlow for Android, so codes work across both.
     /// Plain text, so any scanner shows something readable:
     ///
     ///     PLXFLOW-PL1            PLXFLOW-EQ1

@@ -330,7 +330,7 @@ namespace PlxFlow.Services.AirPlay
             new Random().NextBytes(random);
             var first = await RequestBytesAsync("SETUP", _url, plist, AirPlay2Protocol.WritePlist(new Dictionary<string, object>
             {
-                ["name"] = "PlxFlow",
+                ["name"] = "PlayFlow",
                 ["deviceID"] = string.Join(":", random.Take(8).Select(b => b.ToString("X2"))),
                 ["sessionUUID"] = Guid.NewGuid().ToString().ToUpperInvariant(),
                 ["timingProtocol"] = "PTP",

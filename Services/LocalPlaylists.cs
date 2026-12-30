@@ -11,7 +11,7 @@ namespace PlxFlow.Services
     /// <summary>
     /// Playlists kept on the phone, not on the server. Each holds the metadata of its tracks, so it
     /// lists and plays like a server playlist: <see cref="PlexClient"/> answers <see cref="PathPrefix"/>
-    /// paths from here. Same file layout as PlxFlow for Android. Used on the UI thread only.
+    /// paths from here. Same file layout as PlayFlow for Android. Used on the UI thread only.
     /// </summary>
     public sealed class LocalPlaylists
     {

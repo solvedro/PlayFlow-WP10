@@ -116,11 +116,11 @@ namespace PlxFlow.Services
                     request.Headers.Append("Authorization", Jellyfin.Authorization(_clientId, token));
                 else
                 {
-                    request.Headers.Append("X-Plex-Product", "PlxFlow");
+                    request.Headers.Append("X-Plex-Product", "PlayFlow");
                     request.Headers.Append("X-Plex-Version", "0.1");
                     request.Headers.Append("X-Plex-Platform", "Windows");
                     request.Headers.Append("X-Plex-Device", "Windows phone");
-                    request.Headers.Append("X-Plex-Device-Name", "PlxFlow");
+                    request.Headers.Append("X-Plex-Device-Name", "PlayFlow");
                     request.Headers.Append("X-Plex-Client-Identifier", _clientId);
                     if (!string.IsNullOrEmpty(token)) request.Headers.Append("X-Plex-Token", token);
                 }
@@ -973,7 +973,7 @@ namespace PlxFlow.Services
                            $"?path={Uri.EscapeDataString("/library/metadata/" + track.RatingKey)}&mediaIndex=0&partIndex=0" +
                            "&protocol=hls&directPlay=0&directStream=0&audioChannelCount=2&hasMDE=1" +
                            $"&session={Guid.NewGuid()}&X-Plex-Client-Profile-Extra={Uri.EscapeDataString(profile)}" +
-                           $"&X-Plex-Client-Identifier={_clientId}&X-Plex-Product=PlxFlow&X-Plex-Platform=Windows&X-Plex-Token={token}");
+                           $"&X-Plex-Client-Identifier={_clientId}&X-Plex-Product=PlayFlow&X-Plex-Platform=Windows&X-Plex-Token={token}");
         }
 
         /// <summary>
@@ -1013,7 +1013,7 @@ namespace PlxFlow.Services
             string url = $"{_baseUrl}/music/:/transcode/universal/start.mp3" +
                          $"?path={Uri.EscapeDataString("/library/metadata/" + track.RatingKey)}&mediaIndex=0&partIndex=0" +
                          "&protocol=http&directPlay=0&directStream=0&audioChannelCount=2&musicBitrate=320" +
-                         $"&session={Guid.NewGuid()}&X-Plex-Client-Identifier={_clientId}&X-Plex-Product=PlxFlow&X-Plex-Platform=Chromecast&X-Plex-Token={token}";
+                         $"&session={Guid.NewGuid()}&X-Plex-Client-Identifier={_clientId}&X-Plex-Product=PlayFlow&X-Plex-Platform=Chromecast&X-Plex-Token={token}";
             return new Services.Cast.CastMedia { Url = url, ContentType = "audio/mpeg", Image = image, Note = "converted to MP3 320 kbps" };
         }
 

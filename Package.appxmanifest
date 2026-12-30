@@ -9,12 +9,12 @@
   <Identity
     Name="PlxFlow.Win10Mobile"
     Publisher="CN=PlxFlow"
-    Version="0.5.33.0" />
+    Version="0.5.34.0" />
 
   <mp:PhoneIdentity PhoneProductId="440b101b-f004-498d-bc75-d2aedc2edfd3" PhonePublisherId="00000000-0000-0000-0000-000000000000"/>
 
   <Properties>
-    <DisplayName>PlxFlow</DisplayName>
+    <DisplayName>PlayFlow</DisplayName>
     <PublisherDisplayName>Lucian</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
@@ -32,7 +32,7 @@
       Executable="$targetnametoken$.exe"
       EntryPoint="PlxFlow.App">
       <uap:VisualElements
-        DisplayName="PlxFlow"
+        DisplayName="PlayFlow"
         Square150x150Logo="Assets\Square150x150Logo.png"
         Square44x44Logo="Assets\Square44x44Logo.png"
         Description="Music player for a Plex Media Server"

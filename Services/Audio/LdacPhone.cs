@@ -8,7 +8,7 @@ using Windows.Storage;
 namespace PlxFlow.Services.Audio
 {
     /// <summary>
-    /// The LDAC engine inside PlxFlow on the phone (ldaccast_phone.dll, built from LdacCast-Desktop):
+    /// The LDAC engine inside PlayFlow on the phone (ldaccast_phone.dll, built from LdacCast-Desktop):
     /// BTstack drives a USB Bluetooth adapter on WinUSB and streams to the headphones as LDAC. On a PC
     /// the same engine runs as the LdacCast program instead, reached over 127.0.0.1.
     /// </summary>
@@ -126,7 +126,7 @@ namespace PlxFlow.Services.Audio
             && File.Exists(Path.Combine(Package.Current.InstalledLocation.Path, Dll))).Value;
         private static bool? _available;
 
-        /// <summary>PlxFlow's own LDAC volume, 0-100 %; 50 % until set, so full-volume headphones don't blast.</summary>
+        /// <summary>PlayFlow's own LDAC volume, 0-100 %; 50 % until set, so full-volume headphones don't blast.</summary>
         public static int Volume
         {
             get => ApplicationData.Current.LocalSettings.Values["ldac_volume"] is int v ? v : 50;

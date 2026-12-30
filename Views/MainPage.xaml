@@ -694,7 +694,7 @@
                             <ToggleSwitch x:Name="ToggleLdacCast" Header="Send to LdacCast (Bluetooth LDAC)" IsOn="False" Foreground="#F2F2F2" Toggled="ToggleLdacCast_Toggled"/>
                             <TextBlock x:Name="TvLdacCastNote" Text="FLAC goes to the LdacCast program on this PC, which streams it to your headphones over the USB Bluetooth adapter. Nothing plays from the PC's own speakers. Start LdacCast first. Applies from the next album or song you start."
                                        FontSize="12" Foreground="#6E6E6E" TextWrapping="Wrap"/>
-                            <!-- Phone: the LDAC engine runs inside PlxFlow, on a USB Bluetooth adapter switched to WinUSB -->
+                            <!-- Phone: the LDAC engine runs inside PlayFlow, on a USB Bluetooth adapter switched to WinUSB -->
                             <TextBlock FontSize="12" Foreground="#A0A0A0" TextWrapping="Wrap" Margin="0,6,0,0"><Run Text="Check the volume first." FontWeight="SemiBold"/><Run Text=" LDAC has its own volume, separate from the phone's volume buttons, and can be much louder than you expect. The first time, start a song with the headphones away from your ears, then set the volume."/></TextBlock>
                             <StackPanel x:Name="PanelLdacPhone" Visibility="Collapsed" Margin="0,8,0,0">
                                 <TextBlock Text="USB Bluetooth adapter" FontSize="12" Foreground="#A0A0A0"/>
@@ -756,7 +756,7 @@
                                         </DataTemplate>
                                     </ListView.ItemTemplate>
                                 </ListView>
-                                <TextBlock Text="Put the headphones in pairing mode, tap Search, then tap them in the list. PlxFlow connects to them again by itself afterwards."
+                                <TextBlock Text="Put the headphones in pairing mode, tap Search, then tap them in the list. PlayFlow connects to them again by itself afterwards."
                                            FontSize="12" Foreground="#6E6E6E" TextWrapping="Wrap" Margin="0,0,0,12"/>
                                 <TextBlock x:Name="TvLdacVolume" Text="Volume" FontSize="12" Foreground="#A0A0A0"/>
                                 <Slider x:Name="SliderLdacVolume" Minimum="0" Maximum="100" StepFrequency="1" ValueChanged="SliderLdacVolume_ValueChanged" Margin="0,0,0,4"/>

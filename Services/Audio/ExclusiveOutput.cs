@@ -165,7 +165,7 @@ namespace PlxFlow.Services.Audio
                 catch (Exception ex)
                 {
                     _socket.Dispose();
-                    throw new InvalidOperationException("LdacCast is not running, or PlxFlow is not allowed to reach it (" + ex.Message.Trim() + ")");
+                    throw new InvalidOperationException("LdacCast is not running, or PlayFlow is not allowed to reach it (" + ex.Message.Trim() + ")");
                 }
             }
 
