@@ -1006,6 +1006,7 @@ namespace PlxFlow.Views
             var line = tinted ? new Thickness(0) : new Thickness(0, 0, 0, 1);
             TopHeaderBar.BorderThickness = line;
             BottomNavBar.BorderThickness = tinted ? new Thickness(0) : new Thickness(0, 1, 0, 0);
+            ApplyLibraryTheme(album, tinted);
             TvNpArtist.Foreground = secondary;
             TvNpAlbum.Foreground = muted;
             TvCodecBadge.Foreground = muted;
@@ -1031,6 +1032,78 @@ namespace PlxFlow.Views
             IconPlayPause.Foreground = album ? Hex(255, 0xF2, 0xF2, 0xF2) : Hex(255, 0, 0, 0);
             IconPlayPause.FontSize = album ? 44 : 24;
             LayoutNowPlaying();
+        }
+
+        // ---- Album theme in the library: the playing song's colour fading to black, a floating mini
+        // player, and an album or artist page coloured by its own cover. ----
+
+        private static Brush Fade(Color top) => new LinearGradientBrush
+        {
+            StartPoint = new Windows.Foundation.Point(0, 0),
+            EndPoint = new Windows.Foundation.Point(0, 1),
+            GradientStops =
+            {
+                new GradientStop { Color = top, Offset = 0 },
+                new GradientStop { Color = Colors.Black, Offset = 0.6 }
+            }
+        };
+
+        private Color _detailTint = Color.FromArgb(255, 40, 40, 40);
+
+        private void ApplyLibraryTheme(bool album, bool nowPlaying)
+        {
+            var plain = new SolidColorBrush(Color.FromArgb(255, 0x11, 0x11, 0x11));
+            var clear = new SolidColorBrush(Colors.Transparent);
+            if (album && !nowPlaying)
+            {
+                // The header continues the colour the list fades from.
+                TopHeaderBar.Background = new SolidColorBrush(_albumTint);
+                TopHeaderBar.BorderThickness = new Thickness(0);
+                BottomNavBar.Background = new SolidColorBrush(Colors.Black);
+                BottomNavBar.BorderThickness = new Thickness(0);
+            }
+            LibraryView.Background = album ? Fade(_albumTint) : null;
+            LibrarySearchHeader.Background = album ? clear : plain;
+            LibrarySearchHeader.BorderThickness = album ? new Thickness(0) : new Thickness(0, 0, 0, 1);
+
+            DetailOverlay.Background = album ? Fade(_detailTint) : new SolidColorBrush(Colors.Black);
+            DetailTopBar.Background = album ? clear : plain;
+            DetailInfoBar.Background = album ? clear : plain;
+            DetailTopBar.BorderThickness = album ? new Thickness(0) : new Thickness(0, 0, 0, 1);
+            DetailInfoBar.BorderThickness = album ? new Thickness(0) : new Thickness(0, 0, 0, 1);
+
+            // Mini player: a rounded card in the song's colour with a white round play button.
+            MiniPlayerBar.Background = album ? new SolidColorBrush(_albumTint) : plain;
+            MiniPlayerBar.CornerRadius = new CornerRadius(album ? 12 : 0);
+            MiniPlayerBar.Margin = album ? new Thickness(8, 4, 8, 4) : new Thickness(0);
+            PbMini.Visibility = album ? Visibility.Collapsed : Visibility.Visible;
+            if (album)
+            {
+                BtnMiniPlay.Style = (Style)Resources["RoundButton"];
+                BtnMiniPlay.Background = new SolidColorBrush(Color.FromArgb(255, 0xF2, 0xF2, 0xF2));
+                BtnMiniPlay.Margin = new Thickness(0, 0, 4, 0);
+                IconMiniPlayPause.Foreground = new SolidColorBrush(Colors.Black);
+            }
+            else
+            {
+                BtnMiniPlay.ClearValue(StyleProperty);
+                BtnMiniPlay.Background = clear;
+                BtnMiniPlay.Margin = new Thickness(0);
+                IconMiniPlayPause.Foreground = new SolidColorBrush(Color.FromArgb(255, 0xF2, 0xF2, 0xF2));
+            }
+        }
+
+        private async Task UpdateDetailTintAsync(MediaListItem item)
+        {
+            _detailTint = Color.FromArgb(255, 40, 40, 40);
+            if (!App.AlbumTheme) return;
+            if (!string.IsNullOrEmpty(item.ResolvedImageUrl))
+            {
+                var tint = await ArtworkTint.FromUrlAsync(item.ResolvedImageUrl);
+                if (_detailTarget != item) return;
+                if (tint != null) _detailTint = tint.Value;
+            }
+            ApplyLibraryTheme(true, NowPlayingView.Visibility == Visibility.Visible);
         }
 
         private void NpQueue_Click(object sender, RoutedEventArgs e) => NavTab_Click(NavQueue, e);
@@ -1953,6 +2026,7 @@ namespace PlxFlow.Views
             _detailMode = item.Kind;
 
             DetailOverlay.Visibility = Visibility.Visible;
+            _ = UpdateDetailTintAsync(item);
             UpdateLibraryPresentationMode();
             TvDetailHeader.Text = item.Kind == "album" ? "Album" : (item.Kind == "playlist" ? "Playlist" : "Artist Discography");
             TvDetailTitle.Text = item.Title;
@@ -2028,6 +2102,8 @@ namespace PlxFlow.Views
 
         private void MiniPlayer_Tapped(object sender, TappedRoutedEventArgs e)
         {
+            // An album or artist page lies over now playing, so it has to close first.
+            DetailOverlay.Visibility = Visibility.Collapsed;
             SwitchTab("now_playing");
         }
 

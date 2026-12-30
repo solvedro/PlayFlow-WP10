@@ -520,7 +520,7 @@
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
 
-                <Grid Grid.Row="0" Background="#111111" Padding="8,8" BorderBrush="#1F1F1F" BorderThickness="0,0,0,1">
+                <Grid x:Name="DetailTopBar" Grid.Row="0" Background="#111111" Padding="8,8" BorderBrush="#1F1F1F" BorderThickness="0,0,0,1">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="*"/>
@@ -536,7 +536,7 @@
                 </Grid>
 
                 <!-- Detail Header Card -->
-                <Grid Grid.Row="1" Background="#111111" Padding="16,12" BorderBrush="#1F1F1F" BorderThickness="0,0,0,1">
+                <Grid x:Name="DetailInfoBar" Grid.Row="1" Background="#111111" Padding="16,12" BorderBrush="#1F1F1F" BorderThickness="0,0,0,1">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="86"/>
                         <ColumnDefinition Width="*"/>
@@ -600,7 +600,7 @@
                         <TextBlock x:Name="TvMiniTitle" Text="Nothing playing" FontSize="15" FontWeight="SemiBold" Foreground="#F2F2F2" TextTrimming="CharacterEllipsis"/>
                         <TextBlock x:Name="TvMiniArtist" Text="" FontSize="12" Foreground="#A0A0A0" TextTrimming="CharacterEllipsis"/>
                     </StackPanel>
-                    <Button Grid.Column="2" Click="PlayPause_Click" Background="Transparent" BorderThickness="0" Padding="12,8">
+                    <Button x:Name="BtnMiniPlay" Grid.Column="2" Click="PlayPause_Click" Background="Transparent" BorderThickness="0" Padding="12,8">
                         <FontIcon x:Name="IconMiniPlayPause" Glyph="&#xE768;" FontFamily="Segoe MDL2 Assets" FontSize="20" Foreground="#F2F2F2"/>
                     </Button>
                     <Button Grid.Column="3" Click="Next_Click" Background="Transparent" BorderThickness="0" Padding="12,8">
