@@ -44,6 +44,7 @@ namespace PlxFlow.Services
         private int _opening;               // counts track opens, so a slow EQ open cannot land on a later track
         private bool _viaMediaPlayer;                     // the current track is on the media player
         private double _resumeAt = -1;                    // where to pick up when nothing is open
+        private double _restoreAt = -1;                   // a restored queue: where to seek once the media player opens it
         private readonly HashSet<string> _notExclusive = new HashSet<string>();
         private string _lastOutputError = "";
         private PlexTrack _qualityAsked;
@@ -70,6 +71,12 @@ namespace PlxFlow.Services
             _player.AudioCategory = MediaPlayerAudioCategory.Media;
             _player.PlaybackSession.PlaybackStateChanged += (s, e) => StateChanged?.Invoke();
             _player.MediaFailed += (s, e) => StateChanged?.Invoke();
+            _player.MediaOpened += (s, e) =>
+            {
+                double at = _restoreAt;
+                if (at <= 0 || _own) return;
+                OnUi(() => { if (_restoreAt == at) { _restoreAt = -1; SeekPlayer(at); } });
+            };
             _player.MediaEnded += (s, e) =>
             {
                 OnUi(() => { lock (_gate) if (_own && _viaMediaPlayer) Advance(true); });
@@ -129,7 +136,7 @@ namespace PlxFlow.Services
             {
                 var cast = _cast;
                 if (cast != null) return cast.PositionSec;
-                if (!_own) return _player.PlaybackSession.Position.TotalSeconds;
+                if (!_own) return _restoreAt > 0 ? _restoreAt : _player.PlaybackSession.Position.TotalSeconds;
                 var engine = _engine;
                 if (engine != null) return engine.PositionSec;
                 if (_viaMediaPlayer) return _player.PlaybackSession.Position.TotalSeconds;
@@ -139,8 +146,12 @@ namespace PlxFlow.Services
 
         private bool HasQueue => _cast != null || _own ? _tracks.Count > 0 : _list != null;
 
-        /// <summary>Replaces the queue and starts playing at <paramref name="startIndex"/>.</summary>
-        public void Play(IList<PlexTrack> tracks, int startIndex, Func<PlexTrack, Uri> streamUri, Func<string, string> resolveImage)
+        /// <summary>
+        /// Replaces the queue and starts playing at <paramref name="startIndex"/>. With <paramref name="autoPlay"/>
+        /// false the queue is only loaded, paused at <paramref name="startAt"/> seconds, as when the app reopens.
+        /// </summary>
+        public void Play(IList<PlexTrack> tracks, int startIndex, Func<PlexTrack, Uri> streamUri, Func<string, string> resolveImage,
+                         bool autoPlay = true, double startAt = 0)
         {
             Clear();
             if (tracks.Count == 0) return;
@@ -167,8 +178,10 @@ namespace PlxFlow.Services
                     _order = Enumerable.Range(0, tracks.Count).ToList();
                     _ownShuffle = false;
                     _at = start;
-                    StartCurrent(0);
+                    if (autoPlay) StartCurrent(startAt);
+                    else { _resumeAt = startAt; _ownPlaying = false; }
                 }
+                StateChanged?.Invoke();
                 return;
             }
 
@@ -185,8 +198,9 @@ namespace PlxFlow.Services
             list.ItemFailed += (s, e) => StateChanged?.Invoke();
 
             _list = list;
+            if (!autoPlay) _restoreAt = startAt;
             _player.Source = list;
-            _player.Play();
+            if (autoPlay) _player.Play();
             StateChanged?.Invoke();
         }
 
@@ -576,6 +590,7 @@ namespace PlxFlow.Services
                     try { _player.SystemMediaTransportControls.IsEnabled = false; } catch { }
                 }
             }
+            _restoreAt = -1;
             _player.Pause();
             _player.Source = null;
             if (_list != null) _list.CurrentItemChanged -= List_CurrentItemChanged;

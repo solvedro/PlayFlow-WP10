@@ -108,6 +108,7 @@ namespace PlxFlow
         private void OnSuspending(object sender, SuspendingEventArgs e)
         {
             var deferral = e.SuspendingOperation.GetDeferral();
+            try { PlexClient.Instance.SaveSession(0); } catch { }
             deferral.Complete();
         }
 

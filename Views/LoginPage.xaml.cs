@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 using PlxFlow.Services;
 using Windows.UI;
@@ -9,7 +10,10 @@ using Windows.UI.Xaml.Navigation;
 
 namespace PlxFlow.Views
 {
-    /// <summary>Signs in with a plex.tv link code, so no password is ever typed into this app.</summary>
+    /// <summary>
+    /// Signs in to a server: Plex with a plex.tv link code, so no Plex password is typed here, or Jellyfin
+    /// with its address, user name and password. Also where the app reconnects after switching servers.
+    /// </summary>
     public sealed partial class LoginPage : Page
     {
         private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(2);
@@ -18,6 +22,10 @@ namespace PlxFlow.Views
         private readonly PlexClient _client = PlexClient.Instance;
         // Bumped whenever the pending sign-in is abandoned, which stops its polling loop.
         private int _attempt;
+        /// <summary>Marks the navigation parameter naming the server to go back to; app launch passes other strings.</summary>
+        public const string ReturnPrefix = "return:";
+        /// <summary>While adding a server: the one to go back to on Cancel.</summary>
+        private string _returnTo;
 
         public LoginPage()
         {
@@ -27,6 +35,9 @@ namespace PlxFlow.Views
         protected override async void OnNavigatedTo(NavigationEventArgs e)
         {
             base.OnNavigatedTo(e);
+            _returnTo = e.Parameter is string p && p.StartsWith(ReturnPrefix) ? p.Substring(ReturnPrefix.Length) : null;
+            if (_returnTo != null && !_client.SavedServers().Any(s => s.Space == _returnTo)) _returnTo = null;
+            BtnBack.Visibility = _returnTo != null ? Visibility.Visible : Visibility.Collapsed;
             await DownloadStore.Instance.LoadAsync();
             await LocalPlaylists.Instance.LoadAsync();
             Services.Audio.Eq.Load();
@@ -44,6 +55,7 @@ namespace PlxFlow.Views
         {
             PbBusy.IsActive = false;
             PanelCode.Visibility = Visibility.Collapsed;
+            PanelJellyfin.Visibility = Visibility.Collapsed;
             PanelStart.Visibility = Visibility.Visible;
             BtnSignIn.IsEnabled = true;
             SetStatus(status, isError);
@@ -92,6 +104,46 @@ namespace PlxFlow.Views
             ShowStart("The code expired. Get a new one", true);
         }
 
+        private void Jellyfin_Click(object sender, RoutedEventArgs e)
+        {
+            _attempt++;
+            PanelStart.Visibility = Visibility.Collapsed;
+            PanelJellyfin.Visibility = Visibility.Visible;
+            if (TbJfAddress.Text.Length == 0)
+                TbJfAddress.Text = Windows.Storage.ApplicationData.Current.LocalSettings.Values["jellyfin_address"] as string ?? "";
+            SetStatus("", false);
+        }
+
+        private async void JellyfinSignIn_Click(object sender, RoutedEventArgs e)
+        {
+            if (TbJfAddress.Text.Trim().Length == 0) { SetStatus("Enter the server's address", true); return; }
+            Windows.Storage.ApplicationData.Current.LocalSettings.Values["jellyfin_address"] = TbJfAddress.Text.Trim();
+            BtnJfSignIn.IsEnabled = false;
+            PbBusy.IsActive = true;
+            SetStatus("Signing in...", false);
+            var result = await _client.SignInJellyfinAsync(TbJfAddress.Text, TbJfUser.Text, PbJfPassword.Password);
+            PbBusy.IsActive = false;
+            BtnJfSignIn.IsEnabled = true;
+            if (result.Success)
+            {
+                PbJfPassword.Password = "";
+                Frame.Navigate(typeof(MainPage));
+                Frame.BackStack.Clear();
+                return;
+            }
+            SetStatus(result.Error, true);
+        }
+
+        private async void Back_Click(object sender, RoutedEventArgs e)
+        {
+            _attempt++;
+            if (_returnTo == null) return;
+            await _client.SwitchToAsync(_returnTo);
+            _returnTo = null;
+            BtnBack.Visibility = Visibility.Collapsed;
+            await ConnectAsync(saved: true);
+        }
+
         private void Cancel_Click(object sender, RoutedEventArgs e)
         {
             _attempt++;
@@ -103,7 +155,7 @@ namespace PlxFlow.Views
             PanelStart.Visibility = Visibility.Collapsed;
             PanelCode.Visibility = Visibility.Collapsed;
             PbBusy.IsActive = true;
-            SetStatus("Finding your Plex Media Server...", false);
+            SetStatus(_client.IsJellyfin ? $"Connecting to {_client.ServerName}..." : "Finding your Plex Media Server...", false);
 
             var result = saved ? await _client.ConnectWithSavedSessionAsync() : await _client.ConnectAsync();
             if (result.Success || (saved && _client.IsLoggedIn))

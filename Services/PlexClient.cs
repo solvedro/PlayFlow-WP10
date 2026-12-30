@@ -34,6 +34,9 @@ namespace PlxFlow.Services
         private string _serverId;
         private string _baseUrl;
         private string _musicSection;
+        /// <summary>"jellyfin" for a Jellyfin server; empty for Plex.</summary>
+        private string _serverKind;
+        private string _jellyfinUser;
 
         public event Action<bool, string> ConnectionStateChanged;
         public event Action<Player> PlayerUpdated;
@@ -44,6 +47,9 @@ namespace PlxFlow.Services
         public bool IsLoggedIn => !string.IsNullOrEmpty(_serverToken);
         public Player ActivePlayer => PlexPlayer.Instance.Snapshot();
         public string ServerUrl => _baseUrl ?? "";
+        public bool IsJellyfin => _serverKind == "jellyfin";
+        /// <summary>Where the active server keeps its downloads and local playlists; empty for the first one.</summary>
+        public string Space { get; private set; } = "";
 
         private PlexClient()
         {
@@ -58,9 +64,21 @@ namespace PlxFlow.Services
             _serverId = Setting("server_id");
             _baseUrl = Setting("server_url");
             ServerName = Setting("server_name");
+            _serverKind = Setting("server_kind");
+            _jellyfinUser = Setting("jellyfin_user");
+            Space = Setting("server_space");
+            // Before servers were kept in a list, the one signed in to used the storage without a space.
+            if (!_settings.Values.ContainsKey("servers") && (_baseUrl.Length > 0 || _userToken.Length > 0))
+                SaveServers(new JsonArray { Snapshot() });
 
             PlexPlayer.Instance.StateChanged += () =>
-                _ = DispatchUiAsync(() => PlayerUpdated?.Invoke(PlexPlayer.Instance.Snapshot()));
+                _ = DispatchUiAsync(() =>
+                {
+                    SaveSession(1);
+                    var track = PlexPlayer.Instance.CurrentTrack;
+                    LiveTile.Show(track, track == null ? "" : ResolveImageUrl(track.Thumb));
+                    PlayerUpdated?.Invoke(PlexPlayer.Instance.Snapshot());
+                });
         }
 
         private string Setting(string key) => _settings.Values[key] as string ?? "";
@@ -82,20 +100,30 @@ namespace PlxFlow.Services
             public bool Ok => Error == null && Status >= 200 && Status < 300;
         }
 
-        private async Task<Reply> SendAsync(HttpMethod method, string url, string token, int timeoutSeconds = 20)
+        private Task<Reply> SendAsync(HttpMethod method, string url, string token, int timeoutSeconds = 20) =>
+            SendAsync(method, url, token, timeoutSeconds, null, IsJellyfin);
+
+        private async Task<Reply> SendAsync(HttpMethod method, string url, string token, int timeoutSeconds, string body, bool jellyfin)
         {
             var reply = new Reply();
             try
             {
                 var request = new HttpRequestMessage(method, new Uri(WireGuard.WireGuardManager.Instance.ProxyUrl(url)));
                 request.Headers.Append("Accept", "application/json");
-                request.Headers.Append("X-Plex-Product", "PlxFlow");
-                request.Headers.Append("X-Plex-Version", "0.1");
-                request.Headers.Append("X-Plex-Platform", "Windows");
-                request.Headers.Append("X-Plex-Device", "Windows phone");
-                request.Headers.Append("X-Plex-Device-Name", "PlxFlow");
-                request.Headers.Append("X-Plex-Client-Identifier", _clientId);
-                if (!string.IsNullOrEmpty(token)) request.Headers.Append("X-Plex-Token", token);
+                if (body != null)
+                    request.Content = new HttpStringContent(body, Windows.Storage.Streams.UnicodeEncoding.Utf8, "application/json");
+                if (jellyfin)
+                    request.Headers.Append("Authorization", Jellyfin.Authorization(_clientId, token));
+                else
+                {
+                    request.Headers.Append("X-Plex-Product", "PlxFlow");
+                    request.Headers.Append("X-Plex-Version", "0.1");
+                    request.Headers.Append("X-Plex-Platform", "Windows");
+                    request.Headers.Append("X-Plex-Device", "Windows phone");
+                    request.Headers.Append("X-Plex-Device-Name", "PlxFlow");
+                    request.Headers.Append("X-Plex-Client-Identifier", _clientId);
+                    if (!string.IsNullOrEmpty(token)) request.Headers.Append("X-Plex-Token", token);
+                }
 
                 using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds)))
                 using (var response = await _http.SendRequestAsync(request).AsTask(cts.Token))
@@ -121,10 +149,25 @@ namespace PlxFlow.Services
         private async Task<JsonObject> GetAsync(string path)
         {
             if (string.IsNullOrEmpty(_baseUrl)) return null;
+            if (IsJellyfin)
+            {
+                var box = await Jellyfin.ContainerAsync(path, _jellyfinUser, RequestAsync);
+                // Objects built in code fail a cast in the shared reading code on the phone (.NET Native);
+                // parsed ones, as Plex's are, do not. So the result is handed on as freshly parsed JSON.
+                return box == null ? null : JsonObject.Parse(box.Stringify());
+            }
+            var root = await RequestAsync(path);
+            if (root == null || !root.ContainsKey("MediaContainer")) return null;
+            return root.GetNamedObject("MediaContainer");
+        }
+
+        /// <summary>GET on the media server; the whole reply, or null.</summary>
+        private async Task<JsonObject> RequestAsync(string path)
+        {
             var reply = await SendAsync(HttpMethod.Get, _baseUrl + path, _serverToken);
             SetConnected(reply.Error == null, reply.Error ?? "");
-            if (!reply.Ok || !JsonObject.TryParse(reply.Body, out var root) || !root.ContainsKey("MediaContainer")) return null;
-            return root.GetNamedObject("MediaContainer");
+            if (!reply.Ok || !JsonObject.TryParse(reply.Body, out var root)) return null;
+            return root;
         }
 
         /// <summary>A library listing: from the server, or from the tracks kept on the phone when it cannot be reached.</summary>
@@ -134,9 +177,31 @@ namespace PlxFlow.Services
             if (IsConnected)
             {
                 var box = await GetAsync(path);
-                if (box != null || IsConnected) return box;
+                if (box != null || IsConnected) return IsJellyfin ? box : WithAlbumCover(path, box);
             }
             return DownloadStore.Instance.Offline(path);
+        }
+
+        private static readonly System.Text.RegularExpressions.Regex AlbumChildren =
+            new System.Text.RegularExpressions.Regex(@"^/library/metadata/([^/?]+)/children");
+
+        /// <summary>
+        /// In an album's track list every track shows the album's cover. Tracks may arrive without the album
+        /// (no parentThumb), or pointing at another album entry with no art of its own, as merged editions do.
+        /// </summary>
+        private static JsonObject WithAlbumCover(string path, JsonObject box)
+        {
+            var match = AlbumChildren.Match(path);
+            if (!match.Success || box == null) return box;
+            string album = match.Groups[1].Value;
+            string cover = Json.Str(box, "thumb");
+            foreach (var meta in Json.Objects(box, "Metadata"))
+            {
+                if (Json.Str(meta, "parentRatingKey").Length == 0) meta["parentRatingKey"] = JsonValue.CreateStringValue(album);
+                if (cover.Length > 0 && (Json.Str(meta, "parentThumb").Length == 0 || Json.Str(meta, "parentRatingKey") != album))
+                    meta["parentThumb"] = JsonValue.CreateStringValue(cover);
+            }
+            return box;
         }
 
         private void SetConnected(bool connected, string error)
@@ -144,6 +209,7 @@ namespace PlxFlow.Services
             if (connected == IsConnected && error == LastError) return;
             IsConnected = connected;
             LastError = error;
+            if (connected) Remember();
             _ = DispatchUiAsync(() =>
             {
                 ConnectionStateChanged?.Invoke(connected, error);
@@ -254,35 +320,165 @@ namespace PlxFlow.Services
             return candidates.Where((c, i) => replies[i].Ok).OrderBy(c => c.Rank).Select(c => c.Uri).FirstOrDefault();
         }
 
+        /// <summary>Signs in to a Jellyfin server with its address, a user name and a password.</summary>
+        public async Task<AuthResult> SignInJellyfinAsync(string address, string user, string password)
+        {
+            string url = (address ?? "").Trim().TrimEnd('/');
+            if (url.Length == 0) return Fail("Enter the server's address");
+            if (!url.Contains("://")) url = "http://" + url;
+            if (!Uri.TryCreate(url, UriKind.Absolute, out _)) return Fail("That is not a server address");
+            var wg = WireGuard.WireGuardManager.Instance;
+            if (wg.IsEnabled) await wg.EnsureTunnelUpAsync();
+            var reply = await SendAsync(HttpMethod.Post, url + "/Users/AuthenticateByName", null, 20, Jellyfin.SignInBody(user.Trim(), password), true);
+            if (reply.Status == 401) return Fail("Wrong user name or password");
+            if (!reply.Ok) return Fail(reply.Error != null ? "Could not reach the server" : $"The server answered {reply.Status}. Is this a Jellyfin address?");
+            if (!JsonObject.TryParse(reply.Body, out var auth)) return Fail("This does not look like a Jellyfin server");
+            string token = Json.Str(auth, "AccessToken");
+            string userId = auth.ContainsKey("User") ? Json.Str(auth.GetNamedObject("User"), "Id") : "";
+            if (token.Length == 0 || userId.Length == 0) return Fail("This does not look like a Jellyfin server");
+            var infoReply = await SendAsync(HttpMethod.Get, url + "/System/Info/Public", null, 8, null, true);
+            JsonObject.TryParse(infoReply.Body, out var info);
+            string name = Json.Str(info, "ServerName");
+
+            _serverKind = "jellyfin"; _jellyfinUser = userId; _baseUrl = url; _serverToken = token;
+            _serverId = Json.Str(auth, "ServerId");
+            ServerName = name.Length > 0 ? name : "Jellyfin";
+            _settings.Values["server_kind"] = _serverKind;
+            _settings.Values["jellyfin_user"] = _jellyfinUser;
+            _settings.Values["server_url"] = _baseUrl;
+            _settings.Values["server_token"] = _serverToken;
+            _settings.Values["server_id"] = _serverId;
+            _settings.Values["server_name"] = ServerName;
+            _musicSection = null;
+            SetConnected(true, "");
+            return new AuthResult { Success = true };
+        }
+
         /// <summary>Reconnects at startup or after resume: the saved address first, a fresh lookup if the network changed.</summary>
         public async Task<AuthResult> ConnectWithSavedSessionAsync()
         {
             if (!string.IsNullOrEmpty(_baseUrl) && !string.IsNullOrEmpty(_serverToken))
             {
-                var reply = await SendAsync(HttpMethod.Get, _baseUrl + "/identity", _serverToken, 6);
+                var reply = await SendAsync(HttpMethod.Get, _baseUrl + (IsJellyfin ? "/System/Info" : "/identity"), _serverToken, 6);
                 if (reply.Ok)
                 {
                     SetConnected(true, "");
                     return new AuthResult { Success = true };
                 }
             }
+            // A Jellyfin server has no directory to look it up in again; it is just unreachable for now.
+            if (IsJellyfin) return Fail($"Could not reach {ServerName}");
             return await ConnectAsync();
         }
 
         /// <summary>Looks the server up again, after the tunnel was switched on, off or reconfigured.</summary>
-        public Task<AuthResult> ReconnectAsync() => ConnectAsync();
+        public Task<AuthResult> ReconnectAsync() => IsJellyfin ? ConnectWithSavedSessionAsync() : ConnectAsync();
 
-        public void Logout()
+        // ------------------------------------------------------------- Servers
+
+        /// <summary>A server signed in to on this phone; Space names its own downloads and local playlists.</summary>
+        public sealed class SavedServer
+        {
+            public string Space = "";
+            public string Name = "";
+            public string Kind = "";
+            public bool Active;
+        }
+
+        private JsonArray Servers() =>
+            JsonArray.TryParse(Setting("servers"), out var list) ? list : new JsonArray();
+
+        private void SaveServers(JsonArray list) => _settings.Values["servers"] = list.Stringify();
+
+        private JsonObject Snapshot() => new JsonObject
+        {
+            ["space"] = JsonValue.CreateStringValue(Space ?? ""),
+            ["kind"] = JsonValue.CreateStringValue(_serverKind ?? ""),
+            ["name"] = JsonValue.CreateStringValue(ServerName ?? ""),
+            ["id"] = JsonValue.CreateStringValue(_serverId ?? ""),
+            ["url"] = JsonValue.CreateStringValue(_baseUrl ?? ""),
+            ["token"] = JsonValue.CreateStringValue(_serverToken ?? ""),
+            ["user_token"] = JsonValue.CreateStringValue(_userToken ?? ""),
+            ["jellyfin_user"] = JsonValue.CreateStringValue(_jellyfinUser ?? "")
+        };
+
+        private static IEnumerable<JsonObject> Objects(JsonArray list) =>
+            list.Where(v => v.ValueType == JsonValueType.Object).Select(v => v.GetObject());
+
+        /// <summary>Keeps the active server's details in the list, once it has a name.</summary>
+        private void Remember()
+        {
+            if (string.IsNullOrEmpty(ServerName)) return;
+            var list = Objects(Servers()).ToList();
+            var now = Snapshot();
+            int at = list.FindIndex(s => Json.Str(s, "space") == Space);
+            if (at >= 0 && list[at].Stringify() == now.Stringify()) return;
+            if (at >= 0) list[at] = now; else list.Add(now);
+            var array = new JsonArray();
+            foreach (var s in list) array.Add(s);
+            SaveServers(array);
+        }
+
+        public List<SavedServer> SavedServers() => Objects(Servers()).Select(s => new SavedServer
+        {
+            Space = Json.Str(s, "space"),
+            Name = Json.Str(s, "name"),
+            Kind = Json.Str(s, "kind") == "jellyfin" ? "Jellyfin" : "Plex",
+            Active = Json.Str(s, "space") == Space
+        }).ToList();
+
+        /// <summary>Makes a saved server the active one. Call ConnectWithSavedSessionAsync afterwards.</summary>
+        public async Task SwitchToAsync(string space)
+        {
+            var entry = Objects(Servers()).FirstOrDefault(s => Json.Str(s, "space") == space);
+            if (entry != null) await LoadAsync(entry);
+        }
+
+        /// <summary>Leaves the active server saved and starts with no session, to sign in to another one.</summary>
+        public Task BeginAddingAsync() =>
+            LoadAsync(new JsonObject { ["space"] = JsonValue.CreateStringValue(Guid.NewGuid().ToString("N").Substring(0, 8)) });
+
+        private async Task LoadAsync(JsonObject entry)
         {
             PlexPlayer.Instance.Clear();
-            foreach (var key in new[] { "user_token", "server_token", "server_url", "server_id", "server_name" })
-                _settings.Values.Remove(key);
-            _userToken = _serverToken = _baseUrl = _serverId = "";
-            ServerName = "";
+            Space = Json.Str(entry, "space"); _serverKind = Json.Str(entry, "kind"); ServerName = Json.Str(entry, "name");
+            _serverId = Json.Str(entry, "id"); _baseUrl = Json.Str(entry, "url"); _serverToken = Json.Str(entry, "token");
+            _userToken = Json.Str(entry, "user_token"); _jellyfinUser = Json.Str(entry, "jellyfin_user");
             _musicSection = null;
-            _ = DownloadStore.Instance.RemoveAllAsync();
+            _settings.Values["server_space"] = Space;
+            _settings.Values["server_kind"] = _serverKind;
+            _settings.Values["server_name"] = ServerName;
+            _settings.Values["server_id"] = _serverId;
+            _settings.Values["server_url"] = _baseUrl;
+            _settings.Values["server_token"] = _serverToken;
+            _settings.Values["user_token"] = _userToken;
+            _settings.Values["jellyfin_user"] = _jellyfinUser;
+            await DownloadStore.Instance.OpenAsync(Space);
+            await LocalPlaylists.Instance.OpenAsync(Space);
+            IsConnected = true;
             SetConnected(false, "");
         }
+
+        /// <summary>
+        /// Signs out of the active server: forgets it and removes its downloads. Another saved server,
+        /// if there is one, becomes active; true when that happened.
+        /// </summary>
+        public async Task<bool> LogoutAsync()
+        {
+            PlexPlayer.Instance.Clear();
+            await DownloadStore.Instance.RemoveAllAsync();
+            await DeleteSessionAsync(SessionFile);
+            var rest = Objects(Servers()).Where(s => Json.Str(s, "space") != Space).ToList();
+            var array = new JsonArray();
+            foreach (var s in rest) array.Add(s);
+            SaveServers(array);
+            if (rest.Count > 0) { await LoadAsync(rest[0]); return true; }
+            await LoadAsync(new JsonObject { ["space"] = JsonValue.CreateStringValue("") });
+            return false;
+        }
+
+        /// <summary>Signs out of everything, when plex.tv says the sign-in has expired.</summary>
+        public void Logout() => _ = LogoutAsync();
 
         // ------------------------------------------------------------- Library
 
@@ -425,6 +621,7 @@ namespace PlxFlow.Services
         public string RemoteImageUrl(string thumb)
         {
             if (string.IsNullOrEmpty(_baseUrl)) return "";
+            if (IsJellyfin) return WireGuard.WireGuardManager.Instance.ProxyUrl(Jellyfin.ImageUrl(_baseUrl, thumb, ImageSize, Uri.EscapeDataString(_serverToken)));
             return WireGuard.WireGuardManager.Instance.ProxyUrl(
                    $"{_baseUrl}/photo/:/transcode?width={ImageSize}&height={ImageSize}&minSize=1&upscale=1" +
                    $"&url={Uri.EscapeDataString(thumb)}&X-Plex-Token={Uri.EscapeDataString(_serverToken)}");
@@ -556,6 +753,94 @@ namespace PlxFlow.Services
             });
         }
 
+        // ------------------------------------------------------- Last session
+
+        /// <summary>The queue, song and position last played on the active server, kept so the app reopens there.</summary>
+        private string SessionFile => string.IsNullOrEmpty(Space) ? "session.json" : $"session_{Space}.json";
+        private DateTime _sessionSaved = DateTime.MinValue;
+        private Task _sessionWrite = Task.CompletedTask;
+        private bool _restoring;
+
+        /// <summary>Saves the queue and position, at most once every <paramref name="minGapSeconds"/>.</summary>
+        public void SaveSession(double minGapSeconds)
+        {
+            var player = PlexPlayer.Instance;
+            var queue = player.Queue;
+            int index = player.CurrentIndex;
+            if (_restoring || queue.Count == 0 || index < 0) return;
+            if ((DateTime.UtcNow - _sessionSaved).TotalSeconds < minGapSeconds) return;
+            _sessionSaved = DateTime.UtcNow;
+            var keys = new JsonArray();
+            foreach (var track in queue) keys.Add(JsonValue.CreateStringValue(track.RatingKey));
+            string json = new JsonObject
+            {
+                ["keys"] = keys,
+                ["index"] = JsonValue.CreateNumberValue(index),
+                ["position"] = JsonValue.CreateNumberValue(Math.Floor(player.PositionSec))
+            }.Stringify();
+            _sessionWrite = WriteSessionAfterAsync(_sessionWrite, SessionFile, json);
+        }
+
+        private static async Task WriteSessionAfterAsync(Task previous, string name, string json)
+        {
+            await previous;
+            try
+            {
+                var file = await ApplicationData.Current.LocalFolder.CreateFileAsync(name, CreationCollisionOption.ReplaceExisting);
+                await FileIO.WriteTextAsync(file, json);
+            }
+            catch { }
+        }
+
+        private async Task DeleteSessionAsync(string name)
+        {
+            await _sessionWrite;
+            try { if (await ApplicationData.Current.LocalFolder.TryGetItemAsync(name) is StorageFile file) await file.DeleteAsync(); }
+            catch { }
+        }
+
+        /// <summary>
+        /// With nothing queued, loads the last session of the active server paused at its position.
+        /// True when a queue was restored. Tracks the server no longer has are left out.
+        /// </summary>
+        public async Task<bool> RestoreSessionAsync()
+        {
+            if (_restoring || PlexPlayer.Instance.Queue.Count > 0 || !IsLoggedIn) return false;
+            _restoring = true;
+            try
+            {
+                if (!(await ApplicationData.Current.LocalFolder.TryGetItemAsync(SessionFile) is StorageFile file)) return false;
+                if (!JsonObject.TryParse(await FileIO.ReadTextAsync(file), out var saved)) return false;
+                var keys = saved.ContainsKey("keys") && saved.GetNamedValue("keys").ValueType == JsonValueType.Array
+                    ? saved.GetNamedArray("keys").Where(v => v.ValueType == JsonValueType.String).Select(v => v.GetString()).ToList()
+                    : new List<string>();
+                int index = Json.Int(saved, "index");
+                if (keys.Count == 0 || index < 0 || index >= keys.Count) return false;
+                string current = keys[index];
+
+                var metas = new Dictionary<string, JsonObject>();
+                for (int i = 0; i < keys.Count; i += 100)
+                {
+                    var box = await LibraryAsync("/library/metadata/" + string.Join(",", keys.Skip(i).Take(100)));
+                    foreach (var meta in Json.Objects(box, "Metadata")) metas[Json.Str(meta, "ratingKey")] = meta;
+                }
+                var tracks = keys.Where(metas.ContainsKey).Select(k => ToTrack(metas[k])).Where(t => t.PartKey.Length > 0).ToList();
+                int start = tracks.FindIndex(t => t.RatingKey == current);
+                if (start < 0) return false;
+                double position = Json.Int(saved, "position");
+                bool done = false;
+                await DispatchUiAsync(() =>
+                {
+                    if (PlexPlayer.Instance.Queue.Count > 0) return;   // something was started meanwhile
+                    PlexPlayer.Instance.Play(tracks, start, StreamUri, ResolveImageUrl, autoPlay: false, startAt: position);
+                    done = true;
+                });
+                return done;
+            }
+            catch { return false; }
+            finally { _restoring = false; }
+        }
+
         /// <summary>
         /// Fills in a track's sample rate and bit depth, which the server leaves out of lists and
         /// only gives when asked about that one track. Once per track; quietly nothing when offline.
@@ -584,6 +869,10 @@ namespace PlxFlow.Services
         {
             string named = Json.Str(meta, "parentThumb");
             if (named.Length > 0) return named;
+            // Newer servers list the cover the album really uses here, even when it is the artist's
+            // picture and the track names no parentThumb.
+            string poster = Json.CoverPoster(meta);
+            if (poster.Length > 0) return poster;
             string album = Json.Str(meta, "parentRatingKey");
             if (album.Length > 0) return $"/library/metadata/{album}/thumb";
             string own = Json.Str(meta, "thumb");
@@ -659,7 +948,8 @@ namespace PlxFlow.Services
         {
             var wg = WireGuard.WireGuardManager.Instance;
             string server = ServerStreamUri(track, convert).AbsoluteUri;
-            return new Uri(convert ? wg.FlacRelayUrl(server) : wg.ProxyUrl(server));
+            // Jellyfin sends converted FLAC as one plain stream; only Plex's HLS needs the relay.
+            return new Uri(convert && !IsJellyfin ? wg.FlacRelayUrl(server) : wg.ProxyUrl(server));
         }
 
         /// <summary>
@@ -672,6 +962,7 @@ namespace PlxFlow.Services
         private Uri ServerStreamUri(PlexTrack track, bool convert)
         {
             string token = Uri.EscapeDataString(_serverToken);
+            if (IsJellyfin) return new Uri(convert ? Jellyfin.FlacUrl(_baseUrl, track.RatingKey, token) : Jellyfin.StreamUrl(_baseUrl, track.RatingKey, token));
             if (!convert) return new Uri($"{_baseUrl}{track.PartKey}?X-Plex-Token={token}");
 
             // Lossless, in stereo. The server only makes FLAC as HLS (over plain HTTP it answers with MP3
@@ -706,6 +997,14 @@ namespace PlxFlow.Services
         public Services.Cast.CastMedia CastMedia(PlexTrack track)
         {
             string token = Uri.EscapeDataString(_serverToken);
+            if (IsJellyfin)
+            {
+                string cover = string.IsNullOrEmpty(track.Thumb) ? "" : Jellyfin.ImageUrl(_baseUrl, track.Thumb, 800, token);
+                string type = track.Container == "flac" ? "audio/flac" : track.Container == "mp3" ? "audio/mpeg" : track.Container == "aac" ? "audio/mp4" : null;
+                if (type != null)
+                    return new Services.Cast.CastMedia { Url = Jellyfin.StreamUrl(_baseUrl, track.RatingKey, token), ContentType = type, Image = cover, Note = "original file" };
+                return new Services.Cast.CastMedia { Url = Jellyfin.Mp3Url(_baseUrl, track.RatingKey, token), ContentType = "audio/mpeg", Image = cover, Note = "converted to MP3 320 kbps" };
+            }
             string image = string.IsNullOrEmpty(track.Thumb) ? "" :
                 $"{_baseUrl}/photo/:/transcode?width=800&height=800&minSize=1&upscale=1&url={Uri.EscapeDataString(track.Thumb)}&X-Plex-Token={token}";
             string direct = track.Container == "flac" ? "audio/flac" : track.Container == "mp3" ? "audio/mpeg" : track.Container == "aac" ? "audio/mp4" : null;

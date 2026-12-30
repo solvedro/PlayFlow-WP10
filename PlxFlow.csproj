@@ -106,6 +106,8 @@
     <Compile Include="Models\Models.cs" />
     <Compile Include="Services\DownloadStore.cs" />
     <Compile Include="Services\LocalPlaylists.cs" />
+    <Compile Include="Services\Jellyfin.cs" />
+    <Compile Include="Services\LiveTile.cs" />
     <Compile Include="Services\PlexClient.cs" />
     <Compile Include="Services\AudioOutput.cs" />
     <Compile Include="Services\Audio\BluetoothDongle.cs" />

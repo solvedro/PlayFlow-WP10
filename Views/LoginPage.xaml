@@ -14,10 +14,29 @@
 
             <!-- Step 1: ask for a code -->
             <StackPanel x:Name="PanelStart" Visibility="Collapsed">
-                <TextBlock Text="Sign in with your Plex account to play the music on your Plex Media Server"
+                <TextBlock Text="Play the music on your Plex or Jellyfin server"
                            FontSize="15" Foreground="#A0A0A0" TextWrapping="Wrap" TextAlignment="Center" Margin="0,0,0,24"/>
-                <Button x:Name="BtnSignIn" Content="Get a sign-in code" Click="SignIn_Click" HorizontalAlignment="Stretch"
+                <Button x:Name="BtnSignIn" Content="Sign in with Plex" Click="SignIn_Click" HorizontalAlignment="Stretch"
                         Background="{StaticResource AccentBrush}" Foreground="#000000" FontWeight="SemiBold" BorderThickness="0" Padding="12,12"/>
+                <Button Content="Sign in with Jellyfin" Click="Jellyfin_Click" HorizontalAlignment="Stretch" Margin="0,12,0,0"
+                        Background="#1F1F1F" Foreground="#F2F2F2" BorderThickness="0" Padding="12,12"/>
+                <Button x:Name="BtnBack" Content="Cancel" Click="Back_Click" HorizontalAlignment="Stretch" Margin="0,12,0,0" Visibility="Collapsed"
+                        Background="Transparent" Foreground="#A0A0A0" BorderThickness="0" Padding="12,8"/>
+            </StackPanel>
+
+            <!-- Jellyfin: address, user name and password -->
+            <StackPanel x:Name="PanelJellyfin" Visibility="Collapsed">
+                <TextBlock Text="Jellyfin server" FontSize="18" FontWeight="SemiBold" Foreground="#F2F2F2" Margin="0,0,0,12"/>
+                <TextBox x:Name="TbJfAddress" PlaceholderText="Server address, e.g. 192.168.1.10:8096" InputScope="Url" Margin="0,0,0,8"
+                         Background="#1F1F1F" Foreground="#F2F2F2" BorderBrush="#2A2A2A"/>
+                <TextBox x:Name="TbJfUser" PlaceholderText="User name" IsSpellCheckEnabled="False" Margin="0,0,0,8"
+                         Background="#1F1F1F" Foreground="#F2F2F2" BorderBrush="#2A2A2A"/>
+                <PasswordBox x:Name="PbJfPassword" PlaceholderText="Password" Margin="0,0,0,16"
+                             Background="#1F1F1F" Foreground="#F2F2F2" BorderBrush="#2A2A2A"/>
+                <Button x:Name="BtnJfSignIn" Content="Sign in" Click="JellyfinSignIn_Click" HorizontalAlignment="Stretch"
+                        Background="{StaticResource AccentBrush}" Foreground="#000000" FontWeight="SemiBold" BorderThickness="0" Padding="12,12"/>
+                <Button Content="Cancel" Click="Cancel_Click" HorizontalAlignment="Stretch" Margin="0,12,0,0"
+                        Background="#1F1F1F" Foreground="#F2F2F2" BorderThickness="0" Padding="12,8"/>
             </StackPanel>
 
             <!-- Step 2: the code is entered on another device -->

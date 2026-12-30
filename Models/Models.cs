@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using System.ComponentModel;
 using Windows.Data.Json;
 using Windows.UI;
@@ -33,6 +34,10 @@ namespace PlxFlow.Models
         {
             return double.TryParse(Str(obj, name), out var number) ? (int)number : 0;
         }
+
+        /// <summary>The "coverPoster" address in a Plex item's Image list; empty when there is none.</summary>
+        public static string CoverPoster(JsonObject obj) =>
+            Objects(obj, "Image").Where(i => Str(i, "type") == "coverPoster").Select(i => Str(i, "url")).FirstOrDefault(u => u.Length > 0) ?? "";
 
         public static IEnumerable<JsonObject> Objects(JsonObject obj, string name)
         {

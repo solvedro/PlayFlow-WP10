@@ -149,6 +149,7 @@ namespace PlxFlow.Views
 
             if (_client.ActivePlayer != null)
                 UpdateNowPlayingUI(_client.ActivePlayer);
+            _ = RestoreSessionAsync();
 
             SwitchTab("now_playing");
             _ = LoadTabAsync("albums", "");
@@ -247,6 +248,7 @@ namespace PlxFlow.Views
         {
             var player = _client.ActivePlayer;
             if (player == null || !player.IsPlaying || _isUserSeeking) return;
+            _client.SaveSession(10);
 
             if (_currentDurationSec <= 0 && player.Duration > 0)
             {
@@ -709,7 +711,7 @@ namespace PlxFlow.Views
                 await new ContentDialog { Title = target.Title, Content = "The playlist is empty, so there is nothing to share.", CloseButtonText = "OK" }.ShowAsync();
                 return;
             }
-            await ShowQrAsync(target.Title, text, "On the other device, open Lists → Scan a shared playlist. It must use the same Plex server.",
+            await ShowQrAsync(target.Title, text, "On the other device, open Lists → Scan a shared playlist. It must use the same server.",
                 "“" + target.Title + "” has too many songs for one QR code (about 350 fit). Split it into smaller playlists to share it.");
         }
 
@@ -770,7 +772,7 @@ namespace PlxFlow.Views
             try { found = await _client.ImportSharedPlaylistAsync(shared); }
             catch { found = -2; }
             string message =
-                found == -1 ? "This playlist comes from another Plex server. Sign in to the same server to open it." :
+                found == -1 ? "This playlist comes from another server. Switch to that server to open it." :
                 found == -2 ? "The server could not be reached. Try again when it is." :
                 found == 0 ? "None of its songs are on this server." :
                 found < shared.Keys.Count ? $"Added “{shared.Name}” with {found} of {shared.Keys.Count} songs. The rest are not on this server." :
@@ -835,6 +837,12 @@ namespace PlxFlow.Views
         {
             var dialog = new ContentDialog { Title = question, PrimaryButtonText = action, SecondaryButtonText = "Cancel" };
             return await dialog.ShowAsync() == ContentDialogResult.Primary;
+        }
+
+        /// <summary>Reopens on the song and position last played on this server, paused.</summary>
+        private async Task RestoreSessionAsync()
+        {
+            if (await _client.RestoreSessionAsync()) UpdateNowPlayingUI(_client.ActivePlayer);
         }
 
         private void Client_PlayerUpdated(Player player)
@@ -1332,6 +1340,9 @@ namespace PlxFlow.Views
             TvEmptyLibrary.Visibility = Visibility.Collapsed;
 
             List<MediaListItem> items;
+            string failure = null;
+            try
+            {
             switch (tab)
             {
                 case "albums": items = await _client.FetchAlbumsAsync(query); break;
@@ -1352,6 +1363,13 @@ namespace PlxFlow.Views
                 case "queue": items = _client.QueueItems(); break;
                 default: items = new List<MediaListItem>(); break;
             }
+            }
+            catch (Exception ex)
+            {
+                // Without this the spinner would turn for ever; show what went wrong instead.
+                items = new List<MediaListItem>();
+                failure = $"Could not load the list: {ex.GetType().Name}";
+            }
 
             if (gen != _loadGeneration) return;
 
@@ -1363,9 +1381,9 @@ namespace PlxFlow.Views
 
             if (items == null || items.Count == 0)
             {
-                TvEmptyLibrary.Text = !string.IsNullOrEmpty(_client.LastError)
+                TvEmptyLibrary.Text = failure ?? (!string.IsNullOrEmpty(_client.LastError)
                     ? $"Search error: {_client.LastError}"
-                    : (tab == "queue" ? "The queue is empty" : "Nothing found");
+                    : (tab == "queue" ? "The queue is empty" : "Nothing found"));
                 TvEmptyLibrary.Visibility = Visibility.Visible;
             }
             else
@@ -2517,7 +2535,7 @@ namespace PlxFlow.Views
 
         private void OpenSettings_Click(object sender, RoutedEventArgs e)
         {
-            TvSettingsServer.Text = _client.ServerName;
+            ShowServers();
             TvSettingsConnection.Text = _client.ServerUrl;
             // Only where Windows lets an app take the sound device for itself: a PC, not a phone.
             PanelExclusive.Visibility = Services.Audio.ExclusiveOutput.Allowed ? Visibility.Visible : Visibility.Collapsed;
@@ -2603,12 +2621,89 @@ namespace PlxFlow.Views
             SettingsOverlay.Visibility = Visibility.Collapsed;
         }
 
-        private void Logout_Click(object sender, RoutedEventArgs e)
+        /// <summary>
+        /// Shown under Settings → About. Keep it true to what the app sends: plex.tv, the user's own
+        /// servers, and the speakers and TVs the user casts to.
+        /// </summary>
+        private const string PrivacyNotice =
+            "PlxFlow collects no personal data. It has no accounts of its own, no analytics, no advertising and " +
+            "no crash reporting, and its developer receives nothing from it.\n\n" +
+            "What the app sends, and where:\n" +
+            "• plex.tv, when you sign in and when the app looks up your servers. Like any Plex app, it sends your " +
+            "Plex sign-in, a random ID for this installation, the app's name and that it runs on a Windows phone. " +
+            "Plex's own privacy policy covers " +
+            "what Plex does with that.\n" +
+            "• Your Plex server, to browse and play your music, with the same details. If your server is reached " +
+            "through Plex's relay, that traffic passes through Plex.\n" +
+            "• Your Jellyfin server, if you sign in to one instead: your user name and password at sign-in, then the " +
+            "access key it gives back, a random ID for this installation, the app's name and version and that it runs " +
+            "on a Windows phone. Nothing about a Jellyfin server reaches plex.tv.\n" +
+            "• Your WireGuard server, only if you set up the tunnel.\n" +
+            "• A TV or speaker you cast to, on your own network. A Chromecast gets a link to the song on your " +
+            "server, which includes your server's access key, plus the title, artist and cover. An AirPlay " +
+            "speaker gets only the music, streamed from this phone.\n\n" +
+            "What stays on this phone: your sign-in (the Jellyfin password is not kept), settings, EQ profiles, local playlists, downloaded " +
+            "music and, if the app crashes, a description of the error. Signing out removes the sign-in and the " +
+            "downloads; uninstalling removes everything.\n\n" +
+            "The camera is used only while the QR scanner is open, to read a WireGuard, playlist or EQ code; " +
+            "nothing is recorded or kept.\n\n" +
+            "PlxFlow is an unofficial app, not affiliated with or endorsed by Plex.";
+
+        private async void Privacy_Click(object sender, RoutedEventArgs e)
+        {
+            await new Windows.UI.Popups.MessageDialog(PrivacyNotice, "Privacy").ShowAsync();
+        }
+
+        private void ShowServers()
+        {
+            PanelServers.Children.Clear();
+            var saved = _client.SavedServers();
+            if (saved.Count == 0)
+                PanelServers.Children.Add(new TextBlock { Text = "Not signed in", FontSize = 15, Foreground = new SolidColorBrush(Color.FromArgb(255, 0xF2, 0xF2, 0xF2)) });
+            foreach (var s in saved)
+            {
+                var row = new Button
+                {
+                    Content = $"{s.Name}  \u00B7  {s.Kind}",
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    BorderThickness = new Thickness(0),
+                    Padding = new Thickness(12, 8, 12, 8),
+                    Margin = new Thickness(0, 4, 0, 0),
+                    Background = s.Active ? new SolidColorBrush(App.Accent) : new SolidColorBrush(Color.FromArgb(255, 0x1F, 0x1F, 0x1F)),
+                    Foreground = new SolidColorBrush(s.Active ? Colors.Black : Color.FromArgb(255, 0xF2, 0xF2, 0xF2))
+                };
+                if (!s.Active) row.Click += async (_, __) =>
+                {
+                    SettingsOverlay.Visibility = Visibility.Collapsed;
+                    await _client.SwitchToAsync(s.Space);
+                    GoToLogin(null);
+                };
+                PanelServers.Children.Add(row);
+            }
+        }
+
+        private async void AddServer_Click(object sender, RoutedEventArgs e)
         {
             SettingsOverlay.Visibility = Visibility.Collapsed;
-            _client.Logout();
-            Frame.Navigate(typeof(LoginPage));
+            string back = _client.Space;
+            await _client.BeginAddingAsync();
+            GoToLogin(back);
+        }
+
+        /// <summary>The sign-in page connects to the active server and opens the library again; <paramref name="returnTo"/> offers a way back.</summary>
+        private void GoToLogin(string returnTo)
+        {
+            Frame.Navigate(typeof(LoginPage), returnTo != null ? LoginPage.ReturnPrefix + returnTo : null);
             Frame.BackStack.Clear();
+        }
+
+        private async void Logout_Click(object sender, RoutedEventArgs e)
+        {
+            string name = string.IsNullOrEmpty(_client.ServerName) ? "this server" : _client.ServerName;
+            if (!await ConfirmAsync($"Sign out of {name}? Its downloaded music is removed from this phone.", "Sign out")) return;
+            SettingsOverlay.Visibility = Visibility.Collapsed;
+            await _client.LogoutAsync();
+            GoToLogin(null);
         }
 
         private static string FormatTime(int seconds)

@@ -35,13 +35,31 @@ namespace PlxFlow.Services
 
         private LocalPlaylists() { }
 
-        public Task LoadAsync() => _loaded ?? (_loaded = LoadCoreAsync());
+        /// <summary>Where the active server's playlists live: the app folder for the first server, servers\&lt;space&gt; for others.</summary>
+        private StorageFolder _home;
 
-        private async Task LoadCoreAsync()
+        public Task LoadAsync() => _loaded ?? (_loaded = LoadCoreAsync(PlexClient.Instance.Space));
+
+        /// <summary>Opens another server's playlists, when switching servers.</summary>
+        public async Task OpenAsync(string space)
         {
+            if (_loaded != null) await _loaded;
+            await _saved;
+            _lists = new JsonArray();
+            _loaded = LoadCoreAsync(space);
+            await _loaded;
+        }
+
+        private async Task LoadCoreAsync(string space)
+        {
+            var home = ApplicationData.Current.LocalFolder;
+            if (!string.IsNullOrEmpty(space))
+                home = await (await home.CreateFolderAsync("servers", CreationCollisionOption.OpenIfExists))
+                    .CreateFolderAsync(space, CreationCollisionOption.OpenIfExists);
+            _home = home;
             try
             {
-                if (await ApplicationData.Current.LocalFolder.TryGetItemAsync(FileName) is StorageFile file &&
+                if (await home.TryGetItemAsync(FileName) is StorageFile file &&
                     JsonArray.TryParse(await FileIO.ReadTextAsync(file), out var lists))
                     _lists = lists;
             }
@@ -51,15 +69,15 @@ namespace PlxFlow.Services
         private void Save()
         {
             string json = _lists.Stringify();
-            _saved = WriteAfterAsync(_saved, json);
+            _saved = WriteAfterAsync(_saved, _home, json);
         }
 
-        private static async Task WriteAfterAsync(Task previous, string json)
+        private static async Task WriteAfterAsync(Task previous, StorageFolder home, string json)
         {
             await previous;
             try
             {
-                var file = await ApplicationData.Current.LocalFolder.CreateFileAsync(FileName, CreationCollisionOption.ReplaceExisting);
+                var file = await home.CreateFileAsync(FileName, CreationCollisionOption.ReplaceExisting);
                 await FileIO.WriteTextAsync(file, json);
             }
             catch { }
@@ -172,6 +190,9 @@ namespace PlxFlow.Services
                 string value = Json.Str(meta, field);
                 if (value.Length > 0) slim[field] = JsonValue.CreateStringValue(value);
             }
+            // The cover from the Image list, which newer servers send in place of parentThumb.
+            if (Json.Str(slim, "parentThumb").Length == 0 && Json.CoverPoster(meta).Length > 0)
+                slim["parentThumb"] = JsonValue.CreateStringValue(Json.CoverPoster(meta));
             var media = Json.Objects(meta, "Media").FirstOrDefault();
             var part = new JsonObject { ["key"] = JsonValue.CreateStringValue(Json.Str(Json.Objects(media, "Part").FirstOrDefault(), "key")) };
             var slimMedia = new JsonObject

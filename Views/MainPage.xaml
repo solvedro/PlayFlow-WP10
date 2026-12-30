@@ -509,7 +509,7 @@
 
                 <ProgressRing x:Name="PbLibrary" Grid.Row="1" Width="36" Height="36" Foreground="{StaticResource AccentBrush}" IsActive="False" Visibility="Collapsed"/>
                 <TextBlock x:Name="TvEmptyLibrary" Grid.Row="1" Text="Nothing found" FontSize="15" Foreground="#6E6E6E"
-                           HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
+                           HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" TextWrapping="Wrap" TextAlignment="Center" Margin="24,0"/>
             </Grid>
 
             <!-- DETAIL OVERLAY (ALBUM / PLAYLIST / ARTIST) -->
@@ -678,9 +678,11 @@
                                     Background="#2A2A2A" Foreground="#F2F2F2" BorderThickness="0" Padding="12,4" FontSize="13"/>
                         </Grid>
 
-                        <TextBlock Text="Plex server" FontSize="12" Foreground="#A0A0A0" Margin="0,0,0,4"/>
-                        <TextBlock x:Name="TvSettingsServer" Text="" FontSize="15" Foreground="#F2F2F2"/>
-                        <TextBlock x:Name="TvSettingsConnection" Text="" FontSize="12" Foreground="#6E6E6E" TextWrapping="Wrap" Margin="0,2,0,16"/>
+                        <TextBlock Text="Servers" FontSize="12" Foreground="#A0A0A0" Margin="0,0,0,4"/>
+                        <StackPanel x:Name="PanelServers"/>
+                        <TextBlock x:Name="TvSettingsConnection" Text="" FontSize="12" Foreground="#6E6E6E" TextWrapping="Wrap" Margin="0,4,0,8"/>
+                        <Button Content="Add server" Click="AddServer_Click" HorizontalAlignment="Stretch" Margin="0,0,0,16"
+                                Background="#1F1F1F" Foreground="#F2F2F2" BorderThickness="0" Padding="12,8"/>
 
                         <StackPanel x:Name="PanelExclusive" Visibility="Collapsed" Margin="0,0,0,16">
                             <ToggleSwitch x:Name="ToggleExclusive" Header="Exclusive audio output" IsOn="False" Foreground="#F2F2F2" Toggled="ToggleExclusive_Toggled"/>
@@ -816,6 +818,10 @@
 
                         <Button Content="Sign out" Click="Logout_Click" HorizontalAlignment="Stretch"
                                 Background="#2A1517" Foreground="#E5484D" FontWeight="SemiBold" BorderThickness="0" Padding="12,8"/>
+
+                        <TextBlock Text="About" FontSize="12" Foreground="#A0A0A0" Margin="0,16,0,4"/>
+                        <Button Content="Privacy" Click="Privacy_Click" HorizontalAlignment="Stretch"
+                                Background="#1F1F1F" Foreground="#F2F2F2" BorderThickness="0" Padding="12,8"/>
                     </StackPanel>
                 </ScrollViewer>
             </Border>

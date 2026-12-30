@@ -40,7 +40,7 @@ namespace PlxFlow.Services
         {
             var lines = (text ?? "").Trim().Replace("\r", "").Split(new[] { '\n' }, 4);
             if (lines.Length < 4 || lines[0].Trim() != PlaylistTag) return null;
-            var keys = lines[3].Split(',').Select(k => k.Trim()).Where(k => k.Length > 0 && k.All(char.IsDigit)).ToList();
+            var keys = lines[3].Split(',').Select(k => k.Trim()).Where(k => k.Length > 0 && k.All(char.IsLetterOrDigit)).ToList();
             if (keys.Count == 0) return null;
             string name = lines[2].Trim();
             return new Playlist { Server = lines[1].Trim(), Name = name.Length > 0 ? name : "Shared playlist", Keys = keys };

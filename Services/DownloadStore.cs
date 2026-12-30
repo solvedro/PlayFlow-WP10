@@ -46,11 +46,32 @@ namespace PlxFlow.Services
 
         private DownloadStore() { }
 
-        public Task LoadAsync() => _loaded ?? (_loaded = LoadCoreAsync());
+        /// <summary>Where the active server's downloads live: the app folder for the first server, servers\&lt;space&gt; for others.</summary>
+        private StorageFolder _home;
+        /// <summary>The app-data address of <see cref="_home"/>, for the saved files' URIs.</summary>
+        private string _appData = "ms-appdata:///local/";
 
-        private async Task LoadCoreAsync()
+        public Task LoadAsync() => _loaded ?? (_loaded = LoadCoreAsync(PlexClient.Instance.Space));
+
+        /// <summary>Opens another server's downloads, when switching servers.</summary>
+        public async Task OpenAsync(string space)
+        {
+            if (_loaded != null) await _loaded;
+            await _saved;
+            _tracks = new JsonObject(); _groups = new JsonObject(); _covers = new JsonObject();
+            _loaded = LoadCoreAsync(space);
+            await _loaded;
+            Changed?.Invoke();
+        }
+
+        private async Task LoadCoreAsync(string space)
         {
             var local = ApplicationData.Current.LocalFolder;
+            if (!string.IsNullOrEmpty(space))
+                local = await (await local.CreateFolderAsync("servers", CreationCollisionOption.OpenIfExists))
+                    .CreateFolderAsync(space, CreationCollisionOption.OpenIfExists);
+            _home = local;
+            _appData = string.IsNullOrEmpty(space) ? "ms-appdata:///local/" : $"ms-appdata:///local/servers/{space}/";
             _audio = await local.CreateFolderAsync(AudioFolder, CreationCollisionOption.OpenIfExists);
             _art = await local.CreateFolderAsync(CoverFolder, CreationCollisionOption.OpenIfExists);
             try
@@ -74,15 +95,15 @@ namespace PlxFlow.Services
         private Task SaveAsync()
         {
             string json = new JsonObject { ["tracks"] = _tracks, ["groups"] = _groups, ["covers"] = _covers }.Stringify();
-            return _saved = WriteAfterAsync(_saved, json);
+            return _saved = WriteAfterAsync(_saved, _home, json);
         }
 
-        private static async Task WriteAfterAsync(Task previous, string json)
+        private static async Task WriteAfterAsync(Task previous, StorageFolder home, string json)
         {
             await previous;
             try
             {
-                var file = await ApplicationData.Current.LocalFolder.CreateFileAsync(IndexName, CreationCollisionOption.ReplaceExisting);
+                var file = await home.CreateFileAsync(IndexName, CreationCollisionOption.ReplaceExisting);
                 await FileIO.WriteTextAsync(file, json);
             }
             catch { }
@@ -106,13 +127,13 @@ namespace PlxFlow.Services
         public Uri LocalFile(string ratingKey)
         {
             if (!_tracks.ContainsKey(ratingKey) || State(ratingKey) != "done") return null;
-            return new Uri($"ms-appdata:///local/{AudioFolder}/{Json.Str(_tracks.GetNamedObject(ratingKey), "file")}");
+            return new Uri($"{_appData}{AudioFolder}/{Json.Str(_tracks.GetNamedObject(ratingKey), "file")}");
         }
 
         /// <summary>The saved copy of a cover, or null.</summary>
         public string LocalCover(string thumb)
         {
-            return _covers.ContainsKey(thumb) ? $"ms-appdata:///local/{CoverFolder}/{Json.Str(_covers, thumb)}" : null;
+            return _covers.ContainsKey(thumb) ? $"{_appData}{CoverFolder}/{Json.Str(_covers, thumb)}" : null;
         }
 
         /// <summary>Whether a song is on the phone, however it got there: "done", "pending" or "".</summary>
@@ -180,7 +201,7 @@ namespace PlxFlow.Services
                     .Where(meta => Json.Str(meta, "type") == "playlist" && !LocalPlaylists.IsLocal(Json.Str(meta, "ratingKey"))));
             }
 
-            match = Regex.Match(path, @"^/playlists/(\d+)/items");
+            match = Regex.Match(path, @"^/playlists/([^/]+)/items");
             if (match.Success && _groups.ContainsKey(match.Groups[1].Value))
             {
                 return GroupKeys(match.Groups[1].Value)
@@ -188,7 +209,7 @@ namespace PlxFlow.Services
                     .Select(k => _tracks.GetNamedObject(k).GetNamedObject("meta"));
             }
 
-            match = Regex.Match(path, @"^/library/metadata/(\d+)(/children|/allLeaves)?$");
+            match = Regex.Match(path, @"^/library/metadata/([^/]+)(/children|/allLeaves)?$");
             if (!match.Success) return Enumerable.Empty<JsonObject>();
             string id = match.Groups[1].Value;
             var byArtist = Done().Where(t => Json.Str(t, "grandparentRatingKey") == id);
@@ -236,6 +257,9 @@ namespace PlxFlow.Services
                 string value = Json.Str(meta, field);
                 if (value.Length > 0) slim[field] = JsonValue.CreateStringValue(value);
             }
+            // The cover from the Image list, which newer servers send in place of parentThumb.
+            if (Json.Str(slim, "parentThumb").Length == 0 && Json.CoverPoster(meta).Length > 0)
+                slim["parentThumb"] = JsonValue.CreateStringValue(Json.CoverPoster(meta));
             var media = Json.Objects(meta, "Media").FirstOrDefault();
             var part = Entry("key", Json.Str(Json.Objects(media, "Part").FirstOrDefault(), "key"));
             var slimMedia = Entry("audioCodec", Json.Str(media, "audioCodec"));
